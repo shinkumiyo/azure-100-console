@@ -1,53 +1,69 @@
 # <img src="azure/static/azure-100.png" width="38" align="absmiddle" alt=""> Azure 100 Console
 
-[简体中文](README.md) · **English** · [Detailed Debian guide (Chinese)](deploy/README.md)
+[简体中文](README.md) · **English** · [Container operations](deploy/containers.md) · [FAQ](#faq)
 
-A self-hosted dashboard for running Azure VMs on a student budget.
+A self-hosted dashboard for Azure subscriptions. Manage VMs, public IPs and disks, check charges against your bill, and plan how long each student credit balance will last.
 
-If you stop a VM today, what will you still pay for tomorrow? Check whether Azure has deallocated the machine, which disks remain, and whether you're keeping a public IP. The console groups those resources by subscription so you can see what a change will affect before you make it.
+## Install on Linux
 
-![Two demo subscriptions with separate balances, VM details and monthly estimates](docs/images/fleet-en.png)
+Connect to your server over SSH as root or a user with sudo access. Run **one** command. The installer handles system packages and application dependencies.
 
-## Start with one subscription
-
-1. In **Accounts**, sign in with a Microsoft device code or add a service principal. Check the subscription ID, especially if several accounts share the same display name.
-2. Open **Instances** and sync once. The page uses cached data on subsequent visits. If you change something in the Azure portal, refresh that subscription.
-3. Check your remaining credit against the portal. Enter the credit expiry and free service expiry separately. The total at the top is for reference. Each subscription spends its own credit.
-4. In **Deploy**, compare regions, VM sizes, disks and networking before creating a VM. Available quota does not guarantee regional capacity.
-
-## Reading the budget
-
-| Number | What it tells you |
-| --- | --- |
-| Billed this month | Charges reported by Azure Cost Management. No data means the bill isn't available yet. It does not mean zero spend. |
-| Monthly estimate | The cost of keeping today's resources, given reference prices and your free service settings. An IP-only bill cannot establish future eligibility for free compute or storage. |
-| Additional budget until expiry | What you can allocate to another VM, traffic or AI APIs after expected costs and reserves. This estimate does not enforce a spending limit. |
-
-![The budget view keeps projected costs separate from an unavailable bill](docs/images/planner-en.png)
-
-Both screenshots use an isolated demo database with fictional accounts, addresses and balances. In this example, the first bill hasn't arrived yet, but the console can already estimate the monthly cost.
-
-## Install on Debian 12
-
-Use a server with systemd. For automatic HTTPS, point a domain at the server and allow inbound TCP ports 80 and 443. Keep port 7777 private. The backend listens on loopback.
+**curl**
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y git ca-certificates
-git clone https://github.com/shinkumiyo/azure-100-console.git
-cd azure-100-console
-git rev-parse HEAD
-less install.sh
-sudo bash install.sh 1
+curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh
 ```
 
-Review the checkout before running the installer as root. Follow the Caddy prompts and save the **full private URL, temporary username and password** printed in the terminal. A 404 at the domain root is intentional. Change both credentials on first sign-in, then set up a passkey or an authenticator in account security. Use the language switch in the top right.
+**wget**
 
-Without a domain, run `ssh -N -L 127.0.0.1:7777:127.0.0.1:7777 user@server` on your computer, substituting your SSH account and host. Keep the tunnel open and use the complete local URL from the installer. Never expose the HTTP listener directly.
+```bash
+wget -O az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh
+```
 
-### Day-to-day operations
+| Host | Installation |
+| --- | --- |
+| systemd with APT, DNF, Zypper or Pacman | Native service, isolated runtime and the `az` management menu |
+| Alpine Linux with OpenRC | Container deployment. If Docker is missing, the installer installs it and enables it at boot |
+| Other Linux hosts | Uses a running local Docker Engine. To force container mode, run `sh az100-setup.sh docker` |
 
-Reconnect over SSH and type `az`, or run `sudo /usr/local/sbin/az100` in the current session. Commands with arguments such as `az login` still go to Azure CLI.
+The [bootstrap script](setup.sh) verifies the native installer against a pinned checksum. Keep port **7777** private. You do not need an inbound firewall rule for it.
+
+### First sign-in
+
+1. **Set up HTTPS.** For a native install, point a domain at the server and make TCP ports 80 and 443 available. Enter the domain when prompted so Caddy can obtain a certificate. Press Enter to skip.
+2. **Save the private URL.** The installer prints a random username, a temporary password and a URL with a private path. Open the complete HTTPS URL. For containers or installations without a domain, run the suggested SSH tunnel command on your own computer first.
+3. **Change both credentials.** First sign-in requires a new username and password. After configuring a fixed HTTPS domain, add a passkey or an authenticator in account security. Switch languages in the top right.
+
+## Using the console
+
+### Connect a subscription
+
+Open **Accounts** and sign in with a Microsoft device code or add a service principal. Check the subscription ID before naming each account, especially when several share the same display name.
+
+In **Instances**, sync the subscription once. The page prefers cached data. After changing resources in the Azure portal, refresh just the affected subscription.
+
+![Demo showing separate balances, VM details and IP addresses for two subscriptions](docs/images/fleet-en.png)
+
+| Goal | Action | Before you proceed |
+| --- | --- | --- |
+| Create a VM | In Deploy, pick a subscription, region and size, then review the estimate | Available quota does not guarantee regional capacity |
+| Pause compute charges | Choose Deallocate under Instances | Disks and public IPs can still incur charges |
+| Replace an IPv4 address | Select Change IPv4 | Expect active connections to drop. Update DNS and allowlists |
+| Clean up unused resources | Review individual IPs and disks in the inventory | Deleting a group removes all its resources, including unlisted services |
+
+### Check costs and plan spending
+
+In **Costs**, select a subscription and check the balance, credit expiry and free service expiry separately. Each subscription spends its own credit.
+
+![The budget view shows an estimate while waiting for the first Azure bill](docs/images/planner-en.png)
+
+The example above shows **$3.65 per month** for current resources while the bill still says **No data**. Azure Cost Management can take time to report charges. The monthly estimate uses the inventory, reference prices and your benefit settings. An IP-only bill cannot establish eligibility for free compute or storage.
+
+Both screenshots use fictional data. Reserving a budget for a second VM or AI APIs helps with planning but does not enforce a spending cap.
+
+## Maintenance
+
+For a native install, reconnect over SSH and type `az`, or run `sudo /usr/local/sbin/az100` in the current session. Commands with arguments such as `az login` still go to Azure CLI.
 
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
@@ -56,25 +72,26 @@ Reconnect over SSH and type `az`, or run `sudo /usr/local/sbin/az100` in the cur
 | 3 | Show private URL | 7 | Restart |
 | 4 | Reset admin password and factors | 8 | Uninstall and remove local data |
 
-Five failed sign-ins from one IP in five minutes lock that IP for 999 minutes. Before upgrading, wait for pending tasks, save a backup, then run `sudo bash install.sh 2` from a reviewed new checkout. The installer also saves a local snapshot under `/var/backups/azure-manager/`.
+Before upgrading, wait for pending tasks and download an encrypted backup. For option 2, enter `shinkumiyo/azure-100-console` and the full 40-character SHA from the [commit history](https://github.com/shinkumiyo/azure-100-console/commits/main/). For Docker, see [container operations](deploy/containers.md).
 
-### Moving to another server
+## FAQ
 
-Download the encrypted RAR under **Settings**. Store its password separately. Complete first sign-in on the destination, upload the archive without extracting it, preview the contents and confirm. The destination must have no subscriptions, plans or task records.
+**Why does the domain return 404?**
 
-- The archive contains Azure credentials, subscriptions, credit balances, plans, time zone and cache settings. Treat it like a key.
-- The destination keeps its admin credentials, factors, private URL, domain and certificates. The VMs stay in Azure.
-- Deleting a resource group removes everything in it, including services the dashboard doesn't list. To pause compute, deallocate the VM. Uninstalling the console leaves Azure resources running and potentially billable.
+The root path intentionally hides the login page. On a native install, use option 3 to retrieve the full URL. Never post the private path or sign-in screenshots in public issues.
 
-## Run the tests
+**Forgot your password or locked out?**
 
-Use a clean Python 3.11 virtual environment. On Windows, substitute `requirements-windows.txt`.
+Use option 4 to reset admin credentials or option 6 to unlock an IP. Five failures from one IP in five minutes lock it for 999 minutes.
 
-```bash
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests
-```
+**What moves to a new server?**
 
-For bug reports, include the revision, steps and error reference. Keep private URLs, subscription IDs, IPs, raw logs, tokens and backups out of public issues. Report security concerns privately.
+Download the encrypted RAR in Settings and keep the backup password separately. Complete the first sign-in on the new panel, upload the archive, preview and confirm. The destination must have no subscriptions, plans or tasks. The backup includes Azure credentials, balances, plans, time zone and cache settings. The destination keeps its administrator, password, factors, private URL, domain and certificates.
 
-Derived from [elunez/azure-manager](https://github.com/elunez/azure-manager), originally [1injex/azure-manager](https://github.com/1injex/azure-manager). An independent community project, unaffiliated with Microsoft.
+**Will uninstalling stop Azure charges?**
+
+No. Uninstalling removes the local panel. Check the Azure portal for resources that are still running or billable.
+
+---
+
+Azure 100 Console is an independent community project, unaffiliated with Microsoft.

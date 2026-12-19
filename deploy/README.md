@@ -1,26 +1,22 @@
-# Azure 100 Console · Debian 单机部署
+# Azure 100 Console · Linux 原生部署
 
-适用于 Debian 12、Python 3.11 和 systemd。首次交互安装默认引导配置 Caddy 自动 HTTPS 反向代理。提前将域名解析到 VPS 并放行 TCP 80 和 443。面板后端仅监听本机 7777 端口。
+[快速安装](../README.md#linux-一键安装) · [容器管理](containers.md)
 
-## 从本地安装
+原生服务需要 systemd。安装器识别 APT、DNF、Zypper 和 Pacman，使用系统软件源安装依赖。运行环境不兼容时，安装器会用 uv 在当前发行目录内单独准备运行环境。需要访问 GitHub、系统软件源和 PyPI。请先更新本机的软件源配置。
 
-在已审阅的项目目录执行以下命令。以 root 运行时可省略 sudo。
+首次交互安装会提示配置 Caddy。提前将域名解析到 VPS 并放行 TCP 80 和 443。面板仅监听 127.0.0.1:7777。
 
-~~~bash
-sudo bash install.sh 1
-~~~
+## 审阅后安装
 
-## 发布到自己的 GitHub 后安装
+在已下载的项目目录中执行 `sudo bash install.sh 1`。如需固定版本，可手动指定已审阅的 40 位提交号。以下命令用于已安装 Git 和 curl 的服务器。
 
-将下面两项替换为自己的公开仓库和已核对的 40 位提交哈希。切勿使用上游仓库的同名文件。下载失败时停止，核对脚本再执行。
-
-~~~bash
-repo='OWNER/REPOSITORY'
-rev='FULL_COMMIT_SHA'
-curl --fail --silent --show-error --proto '=https' "https://raw.githubusercontent.com/$repo/$rev/install.sh" -o install.sh
-less install.sh
+```bash
+repo=shinkumiyo/azure-100-console
+rev=82ba704e29bf4b2a04e2cc60288973ce54807703
+curl -fsSL "https://raw.githubusercontent.com/$repo/$rev/install.sh" -o install.sh &&
+less install.sh &&
 sudo bash install.sh 1 "$repo" "$rev"
-~~~
+```
 
 ## 首次登录
 
@@ -40,7 +36,7 @@ ssh -N -L 127.0.0.1:7777:127.0.0.1:7777 user@server
 
 ## 运维菜单
 
-重新登录 SSH 后，在 Debian 交互式登录 Shell 输入 `az`，再按数字选择，0 退出。仅无参数的 `az` 打开菜单，`az login` 等命令仍交给 Azure CLI。首次安装的当前终端或未加载 /etc/profile.d 的 Shell 可执行 `sudo /usr/local/sbin/az100`。root 无需 sudo。
+重新登录 SSH 后，在加载 /etc/profile.d 的交互式登录 Shell 输入 `az`，再按数字选择，0 退出。仅无参数的 `az` 打开菜单，`az login` 等命令仍交给 Azure CLI。首次安装的当前终端或未加载 /etc/profile.d 的 Shell 可执行 `sudo /usr/local/sbin/az100`。root 无需 sudo。
 
 | 选项 | 功能 |
 | --- | --- |
@@ -59,7 +55,7 @@ ssh -N -L 127.0.0.1:7777:127.0.0.1:7777 user@server
 
 1. 将独立域名的 A 记录指向 VPS。若存在 AAAA 记录，IPv6 也必须能访问本机。放行入站 TCP 80 和 443，保持 7777 仅本机访问。更换域名前先解绑 Passkey。
 2. 输入 `az`，选 **5 · Caddy 自动 HTTPS 反向代理**，按回车选择默认的 1，输入域名，如 `panel.example.org`。不要带协议、端口或路径。
-3. 脚本从 Debian 软件源提取 Caddy，在独立的 azure-manager-caddy.service 中运行。Caddy 自动申请和续签证书，并将 HTTP 跳转到 HTTPS。首次访问直接使用菜单显示的完整 **HTTPS** 地址，不要用 HTTP 发送安全入口。
+3. 脚本优先使用系统已有的 Caddy，否则尝试从发行版软件源获取，在独立的 azure-manager-caddy.service 中运行。Caddy 自动申请和续签证书，并将 HTTP 跳转到 HTTPS。首次访问直接使用菜单显示的完整 **HTTPS** 地址，不要用 HTTP 发送安全入口。
 4. 脚本通过本机 443 验证域名证书和面板响应，最长约两分钟。失败时尝试恢复旧配置。通过 `sudo journalctl -u azure-manager-caddy -n 50` 检查错误。外网可达性需另外确认。
 
 专用 Caddy 不接管系统 caddy.service 或 /etc/caddy/Caddyfile。80 或 443 被占用时使用手动模式。再次运行选项 5 → 1 可更新专用 Caddy 二进制，证书续签不需要此操作。切回 SSH 隧道前先停用外部反代，选择 5 → 3 并输入 SSH。完整卸载会移除面板专用 Caddy 和证书数据。
