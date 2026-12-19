@@ -68,6 +68,30 @@ def caddyfile(host):
 """
 
 
+def caddy_binary(stage):
+    # Only use a system administrator's binary or the OS package manager.
+    for path in (Path("/usr/bin/caddy"), Path("/usr/sbin/caddy")):
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+    if shutil.which("apt-get"):
+        run("apt-get", "update", "-q", umask=0o022)
+        run("apt-get", "download", "caddy", cwd=stage)
+        packages = list(stage.glob("caddy_*.deb"))
+        if len(packages) != 1:
+            raise RuntimeError("无法定位 Caddy 软件包")
+        run("dpkg-deb", "-x", packages[0], stage / "pkg")
+        return stage / "pkg/usr/bin/caddy"
+    for manager, args in (("dnf", ["install", "-y"]), ("zypper", ["--non-interactive", "install"]),
+                          ("pacman", ["-S", "--needed", "--noconfirm"])):
+        if shutil.which(manager):
+            run(manager, *args, "caddy", umask=0o022)
+            for path in (Path("/usr/bin/caddy"), Path("/usr/sbin/caddy")):
+                if path.is_file():
+                    return path
+            break
+    raise RuntimeError("当前软件源没有可用的 Caddy，请使用已有反向代理。")
+
+
 def prepare(stage, host):
     socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     if not SERVICE.exists():
@@ -82,15 +106,11 @@ def prepare(stage, host):
                         sock.bind(("", port))
                     except OSError as exc:
                         raise RuntimeError(f"TCP {port} 不可用。请检查现有网站或使用手动反代。") from exc
-    # Extract Debian's binary without starting or replacing a system Caddy service.
-    run("apt-get", "update", "-q")
-    run("apt-get", "download", "caddy", cwd=stage)
-    package, = stage.glob("caddy_*.deb")
-    run("dpkg-deb", "-x", package, stage / "pkg")
+    binary = caddy_binary(stage)
     new = stage / "new"
     new.mkdir()
     new.chmod(0o755)
-    shutil.copyfile(stage / "pkg/usr/bin/caddy", new / "caddy")
+    shutil.copyfile(binary, new / "caddy")
     (new / "caddy").chmod(0o755)
     cfg = new / "Caddyfile"
     cfg.write_text(caddyfile(host))

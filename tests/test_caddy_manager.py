@@ -29,6 +29,18 @@ class CaddyTests(unittest.TestCase):
             cm.main()
             self.assertEqual(configure.call_args.args[1:], ("1", "panel.example.org"))
 
+    def test_package_sources(self):
+        with patch.object(cm.shutil, "which", side_effect=lambda name: name == "apt-get"), \
+             patch.object(cm.os, "access", return_value=False):
+            (self.stage / "caddy_test.deb").touch()
+            self.assertEqual(cm.caddy_binary(self.stage), self.stage / "pkg/usr/bin/caddy")
+        for manager in ("dnf", "zypper", "pacman"):
+            self.system.reset_mock()
+            with self.subTest(manager=manager), patch.object(cm.shutil, "which", side_effect=lambda name: name == manager), \
+                 patch.object(Path, "is_file", side_effect=[False, False, True]):
+                self.assertEqual(cm.caddy_binary(self.stage), Path("/usr/bin/caddy"))
+                self.assertEqual(self.system.call_args.args[0][0], manager)
+
     def test_domain_and_config(self):
         self.assertIn("panel.example.org {", cm.caddyfile("Panel.Example.org"))
         self.assertIn("reverse_proxy 127.0.0.1:7777", cm.caddyfile("panel.example.org"))

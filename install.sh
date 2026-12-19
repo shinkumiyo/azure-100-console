@@ -57,8 +57,40 @@ source_tree() {
     git -C "$src" checkout -q --detach FETCH_HEAD
 }
 lock_release() {
+    mkdir -p /run/lock
     exec 9>/run/lock/azure-manager-install.lock
     flock -n 9 || die "已有安装或升级任务运行中"
+}
+install_dependencies() {
+    [[ -d /run/systemd/system ]] || die '原生部署需要 systemd。其他 Linux 请使用 setup.sh docker。'
+    if command -v apt-get >/dev/null; then
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl git python3 python3-venv python3-pip util-linux passwd
+    elif command -v dnf >/dev/null; then
+        dnf install -y ca-certificates git python3 python3-pip util-linux shadow-utils
+        command -v curl >/dev/null || dnf install -y curl
+    elif command -v zypper >/dev/null; then
+        zypper --non-interactive install ca-certificates curl git python3 python3-pip util-linux shadow
+    elif command -v pacman >/dev/null; then
+        pacman -S --needed --noconfirm ca-certificates curl git python python-pip util-linux shadow
+    else
+        die '无法识别系统包管理器。请使用 setup.sh docker。'
+    fi
+    for cmd in curl git flock runuser useradd getent systemctl; do
+        command -v "$cmd" >/dev/null || die "缺少命令 $cmd"
+    done
+    # Prefer a supported interpreter without changing the system default.
+    local candidate
+    for candidate in python3.12 python3.11 python3.10 python3; do
+        if command -v "$candidate" >/dev/null &&
+           "$candidate" -Ic 'import sys, venv, ensurepip; sys.exit(not (3, 10) <= sys.version_info[:2] <= (3, 12))' 2>/dev/null; then
+            runtime=$candidate
+            return
+        fi
+    done
+    # Isolate the fallback runtime inside this release, including its standard library.
+    python3 -Im pip --version >/dev/null || die '系统缺少 pip，请使用 setup.sh docker。'
+    runtime=managed
 }
 install_release() {
     local action=$1
@@ -69,14 +101,16 @@ install_release() {
     else
         require_install
     fi
-    apt-get update
-    apt-get install -y ca-certificates curl git python3-venv
+    local runtime
+    umask 022
+    install_dependencies
+    umask 077
     source_tree "$@"
     [[ -f $src/azure/admin_security.py && -f $src/install.sh && -f $src/deploy/az100-menu.sh && -f $src/deploy/caddy_manager.py ]] || die "此版本缺少安全模块或管理脚本"
     if getent passwd azure-manager >/dev/null; then
         [[ $action == 2 ]] || die 'azure-manager 账号已存在，拒绝接管'
     else
-        useradd --system --user-group --home-dir "$data" --shell /usr/sbin/nologin azure-manager
+        useradd --system --user-group --no-create-home --home-dir "$data" --shell /usr/sbin/nologin azure-manager
     fi
     install -d -m 0700 -o azure-manager -g azure-manager "$data"
     install -d -m 0755 "$root" "$root/releases"
@@ -92,10 +126,18 @@ install_release() {
         cp "$src"/requirements{,-base}.txt "$release/"
         # The root-only checkout uses umask 077. Publish only code and public assets.
         chmod -R u=rwX,go=rX "$release/azure"
-        python3 -m venv "$release/.venv"
+        if [[ $runtime == managed ]]; then
+            python3 -Im pip install --only-binary=:all: --no-deps --target "$release/tools" 'uv==0.9.18'
+            UV_PYTHON_INSTALL_DIR="$release/python" "$release/tools/bin/uv" venv --no-config \
+                --managed-python --python 3.12 --seed "$release/.venv"
+            chmod -R u=rwX,go=rX "$release/python"
+        else
+            "$runtime" -Im venv "$release/.venv"
+        fi
+        runtime="$release/.venv/bin/python"
         "$release/.venv/bin/pip" install -q -r "$release/requirements.txt"
         "$release/.venv/bin/pip" check
-        (cd "$release" && AZURE_MANAGER_DATABASE_URI=sqlite:///:memory: AZURE_MANAGER_MASTER_KEY="$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" \
+        (cd "$release" && AZURE_MANAGER_DATABASE_URI=sqlite:///:memory: AZURE_MANAGER_MASTER_KEY="$("$runtime" -Ic 'import secrets;print(secrets.token_urlsafe(48))')" \
             PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=azure .venv/bin/python -c 'import app')
     )
     if [[ $action == 2 ]]; then
@@ -108,7 +150,7 @@ install_release() {
         echo "升级前备份 $backup"
     elif [[ $action == 1 ]]; then
         printf 'AZURE_MANAGER_ENTRY=%s\nAZURE_MANAGER_SECURE_COOKIE=false\nAZURE_MANAGER_TRUST_PROXY=false\n' \
-            "$(python3 -c 'import secrets;print(secrets.token_urlsafe(32))')" > "$conf"
+            "$("$release/.venv/bin/python" -Ic 'import secrets;print(secrets.token_urlsafe(32))')" > "$conf"
         chmod 600 "$conf"
     fi
     ln -s "$release" "$root/.next-$$"
@@ -125,7 +167,7 @@ install_release() {
     health || die '启动失败，请运行 journalctl -u azure-manager 查看日志。升级请按部署文档恢复备份。'
     trap - ERR
     if [[ $action == 1 && -t 0 ]]; then
-        if ! python3 -I "$root/current/caddy_manager.py" first-install; then
+        if ! "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" first-install; then
             echo '面板已安装，HTTPS 配置未完成。检查域名和端口后，在 az 菜单选择 5 重试。' >&2
         fi
     fi
@@ -149,7 +191,7 @@ uninstall_panel() {
     echo '请先移除站点对 azure-manager.conf 的引用并等待任务完成。Azure 云资源不会删除，仍可能继续计费。'
     read -rp '输入 UNINSTALL 确认卸载 > ' confirm
     [[ $confirm == UNINSTALL ]] || exit 0
-    python3 -I "$root/current/caddy_manager.py" uninstall
+    "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" uninstall
     systemctl disable --now "$unit"
     rm -f /etc/systemd/system/azure-manager.service /etc/profile.d/az100-menu.sh
     systemctl daemon-reload
@@ -165,7 +207,7 @@ uninstall_panel() {
 configure_https() {
     lock_release
     load_config
-    python3 -I "$root/current/caddy_manager.py"
+    "$root/.venv/bin/python" -I "$root/current/caddy_manager.py"
     unset AZURE_MANAGER_ORIGIN
     show_link
 }
