@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+
+{% block title %}登录 - Azure 100 Console{% endblock %}
+
+{% block content %}
+<section class="auth-panel">
+    <div class="text-center mb-4">
+        <img class="auth-logo mb-3" src="{{ url_for('static', filename='azure-100.png') }}?v=3" alt="Azure 100 Console">
+        <h1 class="app-page-title">登录</h1>
+    </div>
+    <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="mb-3">
+            <label class="form-label" for="login-username">用户名</label>
+            <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-person" aria-hidden="true"></i></span>
+                <input class="form-control" id="login-username" type="text" name="username" autocomplete="username" required autofocus>
+            </div>
+        </div>
+        <div class="mb-4">
+            <label class="form-label" for="login-password">密码</label>
+            <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-lock" aria-hidden="true"></i></span>
+                <input class="form-control" id="login-password" type="password" name="password" autocomplete="current-password" required>
+            </div>
+        </div>
+        {% if auth_mode == 'totp' %}
+        <label for="otp" class="form-label">验证器动态码</label>
+        <input class="form-control mb-3" id="otp" type="text" name="otp" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required>
+        {% endif %}
+        <button class="btn btn-primary w-100" type="submit">
+            <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i>
+            登录
+        </button>
+    </form>
+    {% if auth_mode == 'passkey' and passkey_ready %}
+    <button type="button" class="btn btn-outline-primary w-100 mt-3" id="passkey-login">使用 Passkey 登录</button>
+    <div id="factor-status" class="small mt-2" role="status"></div>
+    {% endif %}
+    <details class="mt-4 small border-top pt-3">
+        <summary class="fw-semibold text-primary">忘记密码？</summary>
+        <p class="mt-2 mb-1"><span>在 VPS 终端输入</span> <code>az</code> <span>并选择 4「重置管理员密码」，按提示输入 RESET。</span></p>
+        <p class="text-body-secondary mb-0">终端会显示临时密码。重置会注销所有会话，清除登录限制、Passkey 和验证器绑定。</p>
+    </details>
+</section>
+{% endblock %}

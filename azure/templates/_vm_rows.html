@@ -1,0 +1,132 @@
+{% for vm in vms %}
+<tr>
+    <td class="vm-name-column">
+        <span translate="no" class="vm-name" title="{{ vm.name }}">{{ vm.name }}</span>
+    </td>
+    <td class="font-monospace vm-ip-column">
+        {% if vm.public_ips %}
+            <div class="vm-ip-stack">
+                {% for ip in vm.public_ips %}
+                <span class="vm-ip-line" title="{{ ip }}">{{ ip }}</span>
+                {% endfor %}
+            </div>
+        {% else %}
+            <span class="text-body-secondary">未分配</span>
+        {% endif %}
+    </td>
+    <td class="vm-location-column">{{ vm.location }}</td>
+    <td class="vm-size-column">{{ vm.size }}</td>
+    <td class="vm-status-column">
+        <span class="badge status-badge vm-status-{{ vm.power_state }}">{{ vm.power_state }}</span>
+        {% if vm.details_error %}<div class="small text-danger mt-1">{{ vm.details_error }}</div>{% endif %}
+    </td>
+    <td class="vm-actions-column">
+        <div class="vm-action-group">
+            <form method="post" action="{{ url_for('start_vm', credential_id=credential.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
+                <input type="hidden" name="resource_group" value="{{ vm.resource_group }}">
+                <input type="hidden" name="vm_name" value="{{ vm.name }}">
+                <button class="btn btn-sm btn-success vm-action-button" type="button"
+                        data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
+                        data-confirm-title="启动实例"
+                        data-en-data-confirm-body="Start {{ vm.name }} ({{ vm.size }}) on {{ credential.account }} and resume compute billing?"
+                        data-confirm-body="订阅 {{ credential.account }} · {{ vm.name }}（{{ vm.size }}）。确认开机并恢复虚拟机算力计费？"
+                        data-confirm-class="btn-success"
+                        data-en-title="Start {{ vm.name }}" data-en-aria-label="Start {{ vm.name }}"
+                        title="启动 {{ vm.name }}" aria-label="启动 {{ vm.name }}">
+                    <i class="bi bi-play-fill" aria-hidden="true"></i>
+                    <span class="vm-action-label">启动</span>
+                </button>
+            </form>
+            <form method="post" action="{{ url_for('stop_vm', credential_id=credential.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
+                <input type="hidden" name="resource_group" value="{{ vm.resource_group }}">
+                <input type="hidden" name="vm_name" value="{{ vm.name }}">
+                <button class="btn btn-sm btn-secondary vm-action-button" type="button"
+                        data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
+                        data-confirm-title="停止并释放实例"
+                        data-en-data-confirm-body="Deallocate {{ vm.name }} on {{ credential.account }}? Compute charges stop. The VM, disks and static IPs are retained. Disk and IP charges may continue."
+                        data-confirm-body="订阅 {{ credential.account }} · {{ vm.name }}。「停止并释放 (Deallocate)」只关闭并释放宿主机 CPU/内存（不会删除 VM、系统盘数据或静态 IP），关机期间立即停计虚拟机算力费，但系统盘与静态 IPv4 仍保留并按原规则计费，随时可点「启动」恢复；若要连磁盘和 IP 一起清零，请点右侧「删除资源组」。"
+                        data-confirm-class="btn-secondary"
+                        data-en-title="Deallocate {{ vm.name }} and keep disks and IPs" data-en-aria-label="Deallocate {{ vm.name }} and keep disks and IPs"
+                        title="停机省CPU算力（保留VM/磁盘/静态IP，随时可再开机）" aria-label="停机免算力 {{ vm.name }}">
+                    <i class="bi bi-stop-fill" aria-hidden="true"></i>
+                    <span class="vm-action-label">停机(留盘)</span>
+                </button>
+            </form>
+            <form method="post" action="{{ url_for('changeip_vm', credential_id=credential.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
+                <input type="hidden" name="resource_group" value="{{ vm.resource_group }}">
+                <input type="hidden" name="vm_name" value="{{ vm.name }}">
+                <button class="btn btn-sm btn-info vm-action-button" type="button"
+                        {% if not vm.public_ips|select('ipv4')|list %}disabled{% endif %}
+                        data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
+                        data-confirm-title="更换公网 IP"
+                        data-en-data-confirm-body="Change the public IPv4 address of {{ vm.name }} on {{ credential.account }}? Connections will drop. The old address will be released after the new one is attached."
+                        data-confirm-body="订阅 {{ credential.account }} · {{ vm.name }}。更换公网 IPv4 会中断现有连接，确认绑定后释放旧地址。"
+                        data-confirm-class="btn-info"
+                        data-en-title="Change public IPv4 for {{ vm.name }}" data-en-aria-label="Change public IPv4 for {{ vm.name }}"
+                        title="更换 {{ vm.name }} 的公网 IP" aria-label="更换 {{ vm.name }} 的公网 IP">
+                    <i class="bi bi-globe2" aria-hidden="true"></i>
+                    <span class="vm-action-label">更换 IPv4</span>
+                </button>
+            </form>
+            <form method="post" action="{{ url_for('update_vm_nsg', credential_id=credential.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
+                <input type="hidden" name="resource_group" value="{{ vm.resource_group }}">
+                <input type="hidden" name="vm_name" value="{{ vm.name }}">
+                <button class="btn btn-sm btn-light border vm-action-button" type="button"
+                        data-bs-toggle="modal" data-bs-target="#nsg-rules-modal"
+                        data-en-data-nsg-title="Security rules · {{ vm.name }}"
+                        data-nsg-title="配置安全组放行 · {{ vm.name }}"
+                        data-en-title="Edit security rules for {{ vm.name }}" data-en-aria-label="Edit security rules for {{ vm.name }}"
+                        title="修改 {{ vm.name }} 安全组入站端口" aria-label="放行 {{ vm.name }} 安全组">
+                    <i class="bi bi-shield-check" aria-hidden="true"></i>
+                    <span class="vm-action-label">安全组</span>
+                </button>
+            </form>
+            <form method="post" action="{{ url_for('manage_vm_ipv6', credential_id=credential.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
+                <input type="hidden" name="resource_group" value="{{ vm.resource_group }}">
+                <input type="hidden" name="vm_name" value="{{ vm.name }}">
+                <button class="btn btn-sm btn-outline-primary vm-action-button" type="button"
+                        data-bs-toggle="modal" data-bs-target="#ipv6-dualstack-modal"
+                        data-en-data-ipv6-title="Dual stack · {{ vm.name }}"
+                        data-ipv6-title="双栈网络 / IPv6 · {{ vm.name }}"
+                        data-has-v4="{{ '1' if vm.public_ips|select('ipv4')|list else '0' }}"
+                        data-has-v6="{{ '1' if vm.public_ips|select('ipv6')|list else '0' }}"
+                        data-en-title="Manage dual stack for {{ vm.name }}" data-en-aria-label="Manage dual stack for {{ vm.name }}"
+                        title="为 {{ vm.name }} 追加双栈公网 IPv6 或卸载 IPv4 省费" aria-label="配置 {{ vm.name }} 双栈 IPv6">
+                    <i class="bi bi-diagram-3" aria-hidden="true"></i>
+                    <span class="vm-action-label">双栈 IPv6</span>
+                </button>
+            </form>
+            {% if vm.resource_group|lower != 'networkwatcherrg' %}
+            <form method="post" action="{{ url_for('delete_vm', credential_id=credential.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
+                <input type="hidden" name="resource_group" value="{{ vm.resource_group }}">
+                <input type="hidden" name="vm_name" value="{{ vm.name }}">
+                <button class="btn btn-sm btn-danger vm-action-button" type="button"
+                        data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
+                        data-confirm-title="删除整个资源组"
+                        data-en-data-confirm-body="Permanently delete the ENTIRE resource group {{ vm.resource_group }} on {{ credential.account }}, including other VMs, disks and IPs in it? This cannot be undone. To keep your data, choose Deallocate instead."
+                        data-confirm-body="将永久删除整个资源组 {{ vm.resource_group }}，包括其中的其他实例和资源。确定继续？（会彻底销毁 VM + 系统盘 + 公网 IP，从此停止所有扣费，不可恢复；若只想保留机器与盘数据仅省 CPU 算力费，请点左侧「停机免算力(留盘)」）"
+                        data-en-title="Delete resource group {{ vm.resource_group }} and ALL its resources" data-en-aria-label="Delete resource group {{ vm.resource_group }} and ALL its resources"
+                        title="彻底销毁整个资源组 {{ vm.resource_group }}（删VM+删盘+删IP，停计全部费用，不可恢复）" aria-label="删除资源组 {{ vm.resource_group }}">
+                    <i class="bi bi-trash3" aria-hidden="true"></i>
+                    <span class="vm-action-label" data-en="Delete group">删除资源组</span>
+                </button>
+            </form>
+            {% endif %}
+        </div>
+    </td>
+</tr>
+{% else %}
+<tr><td colspan="6" class="empty-state">当前订阅没有 VM</td></tr>
+{% endfor %}

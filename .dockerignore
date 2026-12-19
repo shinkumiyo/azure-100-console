@@ -1,0 +1,15 @@
+**
+!requirements.txt
+!requirements-base.txt
+!azure/
+!azure/*.py
+!azure/templates/
+!azure/templates/*.html
+!azure/static/
+!azure/static/*.js
+!azure/static/*.css
+!azure/static/*.png
+!azure/static/*.ico
+!azure/static/*.svg
+!azure/static/vendor/
+!azure/static/vendor/**

@@ -1,0 +1,238 @@
+{% extends 'base.html' %}
+{% block title %}实例管理 · Azure 100 Console{% endblock %}
+{% block content %}
+<div class="app-page-header mb-4">
+    <div>
+        <h1 class="app-page-title">实例管理</h1>
+        <p class="app-page-subtitle">集中管理所有订阅的 VPS、公网 IP、托管磁盘与学生赠金消耗预警</p>
+    </div>
+    <div class="app-actions">
+        <a class="btn sync-hero-btn sync-hero-ghost" href="{{ url_for('cost_planner') }}">
+            <i class="bi bi-piggy-bank" aria-hidden="true"></i>
+            成本规划中心
+        </a>
+        <button class="btn sync-hero-btn" type="button" id="fleet-refresh-all">
+            <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+            依次同步可见订阅
+        </button>
+        <a class="btn sync-hero-btn sync-hero-secondary" href="{{ url_for('index') }}">
+            <i class="bi bi-plus-lg" aria-hidden="true"></i>
+            添加 / 登录订阅
+        </a>
+    </div>
+</div>
+
+{% if credentials %}
+<div class="kpi-grid" id="fleet-kpis">
+    <div class="kpi-card">
+        <div class="kpi-label">订阅 / 在线 VPS</div>
+        <div class="kpi-value" id="kpi-subs-vms">{{ credentials|length }} / --</div>
+        <div class="kpi-sub" id="kpi-vms-detail">按已同步订阅汇总</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">各订阅剩余赠金（额度独立不互通）</div>
+        <div class="kpi-value" id="kpi-total-credit">—</div>
+        <div class="kpi-sub kpi-balance-pills" id="kpi-balance-breakdown">
+            {% for credential in credentials %}
+            {% set plan = plans.get(credential.id, {}) %}
+            {% set pcurr = plan.get('currency', 'USD') %}
+            {% set psym = plan.get('currency_symbol', '$') %}
+            <a class="kpi-balance-pill {{ 'is-confirmed' if plan.get('balance_confirmed') else 'is-unverified' }}"
+               href="#fleet-sub-{{ credential.id }}" data-account-id="{{ credential.id }}" data-currency="{{ pcurr }}"
+               title="{{ credential.account }} ({{ pcurr }}) · {{ '余额已校准' if plan.get('balance_confirmed') else '尚未校准，暂按规划值显示' }}">
+                <span class="kpi-balance-name">{{ credential.account }}</span>
+                <strong class="kpi-balance-num">{{ psym }}{{ '%.2f'|format(plan.get('credit_balance', 100.0)) }}</strong>
+                {% if pcurr != 'USD' %}<span class="badge text-bg-light border text-dark px-1" style="font-size:10px">{{ pcurr }}</span>{% endif %}
+                {% if not plan.get('balance_confirmed') %}<span class="kpi-balance-tag">未核实</span>{% endif %}
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">已同步订阅 · 预计日费</div>
+        <div class="kpi-value" id="kpi-total-burn">—</div>
+        <div class="kpi-sub" id="kpi-total-monthly">等待同步（按各订阅币种分列）</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">需核查的订阅</div>
+        <div class="kpi-value" id="kpi-warnings-count">--</div>
+        <div class="kpi-sub" id="kpi-warnings-sub">检查未关联 IP / 磁盘 / 计算超额</div>
+    </div>
+</div>
+
+<div class="fleet-toolbar">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <input class="form-control form-control-sm fleet-search-input" type="search" id="fleet-search"
+               placeholder="搜索订阅名、VM 名称、IP 或区域…" aria-label="过滤订阅与资源">
+        <span class="small text-body-secondary">打开此页只读缓存。手动同步间隔 60 秒，同一实例换 IP 间隔 5 分钟。</span>
+    </div>
+    <a class="small text-decoration-none" href="https://www.microsoftazuresponsorships.com/" target="_blank" rel="noopener">
+        <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+        官方学生余额查询入口
+    </a>
+</div>
+<div class="mb-3 d-none" id="fleet-batch-progress" aria-live="polite"></div>
+
+{% if recent %}
+<details class="glass-subpanel p-3 mb-3" open>
+    <summary class="fw-semibold" id="fleet-recent-summary">最近任务 · {{ recent[0].action }} · {{ recent[0].status }}</summary>
+    {% for job in recent %}
+    <div class="d-flex flex-wrap gap-3 mt-2 small"
+         {% if job.action == '更换 IP' and job.status in ('排队中', '执行中') %}
+         data-active-ip-op="{{ url_for('vm_operation_status', credential_id=job.credential_id, operation_id=job.id) }}"
+         data-op-cred="{{ job.credential_id }}"
+         {% endif %}>
+        <span>{{ job.created_at|local_datetime }}</span><strong>{{ job.account }}</strong>
+        <span>{{ job.action }} · {{ job.target }}</span><span class="op-status-text">{{ job.status }}</span>
+        {% if job.action == '更换 IP' and job.status == '成功' %}<span>{{ job.detail }}</span>{% endif %}
+    </div>
+    {% endfor %}
+    <a href="{{ url_for('operation_logs') }}" class="small">查看任务进度与结果</a>
+</details>
+{% endif %}
+<div id="fleet-accounts">
+{% for credential in credentials %}
+{% set plan = plans.get(credential.id, {}) %}
+{% set pcurr = plan.get('currency', 'USD') %}
+{% set psym = plan.get('currency_symbol', '$') %}
+<article class="fleet-account-card" id="fleet-sub-{{ credential.id }}" data-account="{{ credential.id }}" data-account-name="{{ credential.account|lower }}" data-currency="{{ pcurr }}">
+    <div class="fleet-account-header">
+        <div>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <h2 class="h5 mb-0 fw-bold">{{ credential.account }}</h2>
+                <span class="fleet-balance-pill {{ 'is-confirmed' if plan.get('balance_confirmed') else 'is-unverified' }}"
+                      title="{{ '余额已校准' if plan.get('balance_confirmed') else '尚未核实余额，当前按规划初始值估算' }}">
+                    {{ '余' if plan.get('balance_confirmed') else '待核实' }} {{ psym }}{{ '%.2f'|format(plan.get('credit_balance', 100.0)) }}{% if pcurr != 'USD' %} {{ pcurr }}{% endif %}
+                </span>
+                <span class="badge rounded-pill {% if credential.auth_type == 'device_token' %}text-bg-success{% else %}text-bg-secondary{% endif %}">
+                    {{ '微软令牌' if credential.auth_type == 'device_token' else '服务主体' }}
+                </span>
+                <span class="verdict-pill verdict-unconfigured account-verdict">待同步</span>
+            </div>
+            <div class="fleet-account-meta">
+                {% if plan.get('reset_date') %}
+                <span>赠金到期 <strong>{{ plan.get('reset_date') }}</strong></span>
+                {% endif %}
+                {% if plan.get('enable_free_tier', true) %}
+                <span>· 免费权益 <strong>{{ '手填截止日 ' ~ plan.get('free_until') if plan.get('free_until') else '待核实' }}</strong></span>
+                <a href="https://portal.azure.com/#resource/subscriptions/{{ credential.subscription_id|urlencode }}/overview" target="_blank" rel="noopener noreferrer">核对免费用量 ↗</a>
+                {% endif %}
+                {% if plan.get('allowed_locations') %}
+                <span>· 允许区域：<strong>{{ plan.get('allowed_locations')|join(', ') }}</strong></span>
+                {% endif %}
+                <span>· <code title="{{ credential.subscription_id }}">{{ credential.subscription_id[:8] }}…</code></span>
+            </div>
+        </div>
+        <div class="app-actions">
+            <a class="btn sync-hero-btn py-1 px-3" href="{{ url_for('create_vm', credential_id=credential.id) }}">
+                <i class="bi bi-plus-lg" aria-hidden="true"></i>
+                创建 VPS
+            </a>
+            <a class="btn btn-sm btn-light border" href="{{ url_for('cost_planner', credential_id=credential.id) }}">
+                <i class="bi bi-piggy-bank" aria-hidden="true"></i>
+                额度规划
+            </a>
+            <a class="btn btn-sm btn-light border" href="{{ url_for('cost_overview', credential_id=credential.id) }}">
+                <i class="bi bi-receipt" aria-hidden="true"></i>
+                费用明细
+            </a>
+            <a class="btn btn-sm btn-light border" href="{{ url_for('vm_list', credential_id=credential.id) }}">
+                <i class="bi bi-server" aria-hidden="true"></i>
+                实例详情
+            </a>
+            <button class="btn sync-hero-btn sync-hero-secondary py-1 px-3 refresh" type="button">
+                <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                同步实例
+            </button>
+        </div>
+    </div>
+
+    <div class="fleet-cost-strip">
+        <div class="fleet-metrics-row">
+            <span class="fleet-metric-chip"><i class="bi bi-lightning-charge text-warning" aria-hidden="true"></i> <span class="m-burn">月估 $--</span></span>
+            <span class="fleet-metric-chip"><i class="bi bi-clock-history text-primary" aria-hidden="true"></i> <span class="m-free-pool">预计抵扣 --</span></span>
+            <span class="fleet-metric-chip"><i class="bi bi-hdd text-secondary" aria-hidden="true"></i> <span class="m-disks">免费盘 --</span></span>
+            <span class="fleet-metric-chip"><i class="bi bi-globe2 text-info" aria-hidden="true"></i> <span class="m-ips">公网 IP --</span></span>
+        </div>
+        <span class="small text-body-secondary m-runway">同步后估算续航</span>
+    </div>
+
+    <div class="fleet-account-body">
+        <div class="mb-2 d-none fleet-card-progress" aria-live="polite"></div>
+        {% set bill = bills.get(credential.id) %}
+        <div class="fleet-evidence-card {{ 'is-zero' if (bill and bill.evidence and bill.evidence.status == 'free_verified_in_bill') else ('is-paid' if (bill and bill.evidence and bill.evidence.status == 'paid_detected') else 'is-pending') }}">
+            <div class="fleet-evidence-head">
+                <div class="fleet-evidence-title">
+                    <i class="bi bi-receipt-cutoff" aria-hidden="true"></i>
+                    <span class="fleet-evidence-heading">
+                        {% if bill and bill.evidence %}
+                            账单验证 · 截至 {{ bill.data_through or bill.period }}
+                        {% else %}
+                            账单验证 · 暂未拉取本期实际账单
+                        {% endif %}
+                    </span>
+                    <span class="badge rounded-pill fleet-evidence-badge {{ 'text-bg-success' if (bill and bill.evidence and bill.evidence.status == 'free_verified_in_bill') else ('text-bg-danger' if (bill and bill.evidence and bill.evidence.status == 'paid_detected') else 'text-bg-secondary') }}">
+                        {% if bill and bill.evidence and bill.evidence.status == 'free_verified_in_bill' %}
+                            计算 / 磁盘实测 $0
+                        {% elif bill and bill.evidence and bill.evidence.status == 'paid_detected' %}
+                            检测到计算 / 磁盘扣费
+                        {% else %}
+                            待核对账单
+                        {% endif %}
+                    </span>
+                </div>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <a class="btn btn-sm btn-light border py-0 px-2" href="{{ url_for('cost_planner', credential_id=credential.id) }}">
+                        去额度规划核对
+                    </a>
+                    <a class="btn btn-sm btn-light border py-0 px-2" href="{{ url_for('cost_overview', credential_id=credential.id) }}">
+                        查看费用明细
+                    </a>
+                </div>
+            </div>
+            <div class="fleet-evidence-summary">
+                {% if bill and bill.evidence %}
+                    {{ bill.evidence.summary }}
+                {% else %}
+                    尚未读取微软 Cost Management 账单，无法反向印证当前机器与磁盘是否真享受免费池。
+                {% endif %}
+            </div>
+            <div class="fleet-evidence-explain">
+                {% if bill and bill.evidence %}
+                    {{ bill.evidence.note }}
+                {% else %}
+                    点击右侧「查看费用明细」或先刷新费用后，这里会列出微软实际扣费印证结果。
+                {% endif %}
+            </div>
+        </div>
+        <div class="fleet-warning-banner m-warnings d-none"></div>
+        <div class="vms table-responsive" aria-live="polite">
+            <div class="py-3 text-body-secondary small">
+                <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>正在读取缓存…
+            </div>
+        </div>
+        <details class="mt-3 glass-subpanel p-2 fleet-inventory-details">
+            <summary class="fw-semibold small px-1 d-flex align-items-center justify-content-between" style="cursor:pointer;">
+                <span>资源组与付费清单（资源组治理 · 付费/闲置 IP · 托管磁盘）</span>
+                <span class="badge text-bg-warning text-dark d-none m-orphan-badge">有资源待核查</span>
+            </summary>
+            <div class="inventory mt-2" aria-live="polite">
+                <div class="py-2 text-body-secondary small">等待查询资源组与附属资源…</div>
+            </div>
+        </details>
+    </div>
+</article>
+{% endfor %}
+</div>
+{% else %}
+<div class="empty-state glass-subpanel">
+    <i class="bi bi-cloud-plus fs-1 d-block mb-2 text-secondary" aria-hidden="true"></i>
+    <p class="mb-3">还没有接入任何 Azure 订阅。支持一键登录微软账号自动获取令牌与订阅。</p>
+    <a class="btn btn-primary" href="{{ url_for('index') }}">
+        <i class="bi bi-microsoft" aria-hidden="true"></i>
+        前往登录 / 添加订阅
+    </a>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='fleet.js') }}"></script>{% endblock %}

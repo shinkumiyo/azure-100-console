@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>需要安全入口 · Secure entry required</title>
+<style>
+body{margin:0;background:#f0f5fc;color:#162947;font:16px/1.6 system-ui,sans-serif}
+main{max-width:480px;margin:12vh auto;padding:clamp(22px,5vw,44px);background:white;border:1px solid #dce6f4;border-radius:22px;box-shadow:0 12px 42px #1d477310}
+small{color:#165fc3;font-weight:700;letter-spacing:.08em}h1{font-size:25px;margin:12px 0}
+pre{font:600 18px monospace;color:#fff;background:#11233f;padding:14px 20px;border-radius:10px}
+pre::before{content:"$ ";color:#71c6ff}aside{border-top:1px solid #dce6f4;padding-top:16px;color:#506581;font-size:14px}
+</style>
+<main>
+  <small>404 &nbsp; / &nbsp; SECURE ENTRY</small>
+  <h1>请使用完整的安全入口</h1>
+  <p>通过 SSH 登录 VPS，在终端输入以下命令打开管理菜单。</p>
+  <pre>az</pre>
+  <p>选择 <b>3「查看安全入口」</b>，复制终端显示的完整地址到浏览器。请勿分享该地址。</p>
+  <p>忘记密码？选择 <b>4「重置管理员密码」</b>，按提示确认。重置会解除验证器和 Passkey 绑定，并注销所有会话。</p>
+  <aside lang="en">Connect to your VPS over SSH and run <b>az</b>. Select <b>3</b> to view the private sign-in URL or <b>4</b> to reset the password. Resetting removes authentication factors and signs everyone out.</aside>
+</main>
+</html>

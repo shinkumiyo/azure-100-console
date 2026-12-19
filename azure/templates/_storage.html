@@ -1,0 +1,106 @@
+<div class="preference-grid mb-4">
+    {% for label, value in [('数据库主文件', storage.size), ('订阅账号', storage.accounts), ('缓存记录', storage.rows), ('已保存的备份', storage.backups|length)] %}
+    <div class="preference-tile">
+        <span class="small text-body-secondary">{{ label }}</span>
+        <strong class="d-block fs-5 mt-1" translate="no">{{ value }}{% if loop.first %} · {{ storage.engine }}{% elif loop.last %} / 10{% endif %}</strong>
+    </div>
+    {% endfor %}
+</div>
+{% if storage.enabled %}
+<h3 class="h5 fw-bold">备份说明</h3>
+<p class="small text-body-secondary">下载加密的 RAR 文件。恢复时直接选择该文件，无需解压。</p>
+<div class="row g-3 mb-4">
+    <div class="col-lg-6"><div class="preference-tile h-100">
+        <b class="text-success"><i class="bi bi-check-circle"></i> 备份内容</b>
+        <p class="small mt-2 mb-0">订阅账号、Azure 授权凭据、余额、成本规划、显示时区和缓存时长。恢复会替换当前时区和缓存时长。</p>
+    </div></div>
+    <div class="col-lg-6"><div class="preference-tile h-100">
+        <b><i class="bi bi-shield-lock"></i> 登录信息保持不变</b>
+        <p class="small mt-2 mb-0">不备份管理员用户名、密码、Passkey、验证器、登录会话、安全入口、域名和证书。恢复后仍用当前账号登录。</p>
+    </div></div>
+</div>
+<p class="small">不包含 VM 登录密码、默认脚本、任务与登录日志或缓存快照。不会移动或重建 Azure 云资源，恢复后请手动同步实例。</p>
+<div class="alert alert-warning small">备份含可访问 Azure 的授权信息。请另设备份密码并妥善保管。只导入自己生成的文件，密码丢失无法恢复。</div>
+<details class="border-top py-3" {% if storage.accounts %}open{% endif %}>
+<summary class="fw-semibold mb-3">备份</summary>
+<form method="post" action="{{ url_for('manage_backup') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="row g-3">
+        <div class="col-md-6">
+            <label class="form-label" for="storage-auth">当前管理员密码</label>
+            <input class="form-control" id="storage-auth" type="password" name="current_password" autocomplete="current-password" required>
+        </div>
+        {% if auth_mode == 'totp' %}
+        <div class="col-md-6">
+            <label class="form-label" for="storage-code">验证器动态码</label>
+            <input class="form-control" id="storage-code" name="otp" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6}">
+        </div>
+        {% endif %}
+    </div>
+    <div class="pb-3">
+        <div class="row g-3 mt-0 mb-1">
+        {% for key, label in [('backup_password','备份密码'),('backup_confirm','确认备份密码')] %}
+            <div class="col-md-6"><label class="form-label" for="{{ key }}">{{ label }}</label>
+            <input type="password" class="form-control" id="{{ key }}" name="{{ key }}" autocomplete="new-password" maxlength="256"></div>
+        {% endfor %}
+        </div>
+        <p class="form-text">{{ password_rule }}</p>
+        <button class="btn btn-primary" name="action" value="create"><i class="bi bi-download"></i> 下载加密备份（RAR）</button>
+        <p class="form-text">面板最多保留 10 份副本。达到上限后仍可下载。</p>
+    </div>
+    <div class="border-top pt-3">
+        <h3 class="h6 fw-bold">备份文件（UTC）</h3>
+        {% for item in storage.backups %}
+        <label class="backup-record">
+            <input type="radio" class="form-check-input m-0" name="file" value="{{ item.name }}" {% if loop.first %}checked{% endif %}>
+            <span class="font-monospace text-break" translate="no">{{ item.name }}</span><span class="ms-auto text-nowrap">{{ item.size }}</span>
+            {% if item.name.endswith('.azbk') %}<span>旧版完整快照，仅供离线恢复</span>{% endif %}
+        </label>
+        {% else %}
+        <span class="small text-body-secondary">暂无备份文件</span>
+        {% endfor %}
+        {% if storage.backups %}
+        <div class="d-flex align-items-center flex-wrap gap-3 mt-3">
+            <button name="action" value="download" class="btn btn-outline-primary"><i class="bi bi-download"></i> 下载所选文件</button>
+            <label class="small ms-md-auto"><input type="checkbox" name="confirm_delete" value="yes"> 确认永久删除所选文件</label>
+            <button name="action" value="delete" class="btn btn-outline-danger">删除备份</button>
+        </div>
+        {% endif %}
+    </div>
+</form>
+</details>
+<details class="border-top py-3" {% if not storage.accounts %}open{% endif %}>
+    <summary class="fw-semibold">恢复</summary>
+    {% if storage.accounts %}
+    <p class="small text-body-secondary mt-2">当前已有订阅、成本规划或任务记录。为防止覆盖，只能在空面板恢复。</p>
+    {% else %}
+    <form id="migration-form" method="post" action="{{ url_for('import_migration') }}" enctype="multipart/form-data">
+        <div class="row g-3 mt-0 mb-1">
+            <label class="col-md-6"><span>选择 RAR 备份文件（最大 64 MB）</span>
+                <input required class="form-control mt-2" name="archive" type="file" accept=".rar">
+            </label>
+            <label class="col-md-6"><span>导出时设置的备份密码</span>
+                <input required class="form-control mt-2" type="password" name="backup_password" autocomplete="off" maxlength="256">
+            </label>
+        </div>
+        <button class="btn btn-outline-primary mt-3" id="preview-backup" type="submit">预览备份</button>
+        <div id="migration-message" role="status" class="small mt-2"></div>
+        <fieldset id="restore-confirm" hidden disabled class="mt-3">
+            <div class="alert alert-info">
+                <span>将导入的订阅数</span> <strong id="move-accounts"></strong> · <span>成本规划数</span> <strong id="move-plans"></strong>
+                <div class="mt-1">恢复不会更改当前用户名或登录密码。</div>
+            </div>
+            <label class="d-block mb-2"><span>当前管理员密码</span>
+                <input required class="form-control" type="password" name="current_password" autocomplete="current-password">
+            </label>
+            {% if auth_mode == 'totp' %}
+            <label class="d-block mb-2"><span>验证器动态码</span><input required class="form-control" name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}"></label>
+            {% endif %}
+            <button type="submit" class="btn btn-primary">确认恢复</button>
+        </fieldset>
+    </form>
+    {% endif %}
+</details>
+{% else %}
+<p>仅文件型 SQLite 数据库支持在线备份。</p>
+{% endif %}

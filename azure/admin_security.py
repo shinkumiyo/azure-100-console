@@ -1,0 +1,312 @@
+"""Single-admin authentication. Challenges are process-local (one Gunicorn worker)."""
+import base64
+import hashlib
+import os
+import re
+import secrets
+import time
+import unicodedata
+from threading import Lock
+from urllib.parse import urlsplit
+
+import click
+import pyotp
+import qrcode
+import qrcode.image.svg
+from fido2.server import Fido2Server
+from fido2.webauthn import (AttestedCredentialData, PublicKeyCredentialRpEntity,
+                            PublicKeyCredentialUserEntity, UserVerificationRequirement)
+from flask import abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask_login import current_user, login_required
+
+
+PASSWORD_RULE = "密码须为 12–256 位，至少含 6 个不同字符，并包含大写字母、小写字母、数字、符号中的至少三类。请勿重复相同片段。"
+
+
+def strong_password(password):
+    if not 12 <= len(password) <= 256:
+        return False
+    value = unicodedata.normalize("NFKC", password)
+    if len(value) < 12 or len(set(value)) < 6 or not value.isprintable():
+        return False
+    classes = (any(c.isupper() for c in value), any(c.islower() for c in value),
+               any(c.isdecimal() for c in value),
+               any(unicodedata.category(c)[0] in "PS" for c in value))
+    return sum(classes) >= 3 and value not in (value + value)[1:-1]
+
+
+def factor_management_ready(origin):
+    return bool(origin and request.is_secure and request.host_url.rstrip("/") == origin)
+
+
+def install(panel):
+    app, db = panel.app, panel.db
+    User, AdminSession = panel.User, panel.AdminSession
+    cipher = panel.credential_cipher
+    entry = os.getenv("AZURE_MANAGER_ENTRY", "")
+    if os.getenv("AZURE_MANAGER_REQUIRE_ENTRY") == "true" and not entry:
+        raise RuntimeError("Missing AZURE_MANAGER_ENTRY")
+    if entry and not re.fullmatch(r"[A-Za-z0-9_-]{24,128}", entry):
+        raise RuntimeError("安全入口须为 24–128 位随机 URL 安全字符")
+    entry_digest = hashlib.sha256(entry.encode()).hexdigest()
+    origin = os.getenv("AZURE_MANAGER_ORIGIN", "").rstrip("/")
+    parsed = urlsplit(origin)
+    if origin and (parsed.scheme != "https" or not parsed.hostname or parsed.username
+                   or parsed.path or parsed.query or parsed.fragment or not app.config["SESSION_COOKIE_SECURE"]):
+        raise RuntimeError("请配置固定 HTTPS 来源并启用 Secure Cookie")
+    server = Fido2Server(PublicKeyCredentialRpEntity(id=parsed.hostname, name="Azure 100 Console"),
+                         verify_origin=lambda value: value == origin) if origin else None
+
+    class SecurityProfile(db.Model):
+        user_id = db.Column(db.Integer, primary_key=True)
+        must_change = db.Column(db.Boolean, nullable=False, default=False)
+        must_rename = db.Column(db.Boolean, nullable=False, default=False)
+        otp = db.Column(db.Text)
+        last_step = db.Column(db.Integer, nullable=False, default=-1)
+        passkey = db.Column(db.LargeBinary)
+        counter = db.Column(db.Integer, nullable=False, default=0)
+        __table_args__ = (db.CheckConstraint("otp IS NULL OR passkey IS NULL"),)
+
+    panel.SecurityProfile = SecurityProfile
+    app.jinja_env.globals["password_rule"] = PASSWORD_RULE
+    app.config["ENTRY_REQUIRED"] = bool(entry)
+
+    def profile(user):
+        return SecurityProfile.query.get(user.id)
+
+    def mode(user):
+        p = profile(user)
+        return "totp" if p and p.otp else "passkey" if p and p.passkey else "none"
+
+    def verify_totp(user, code):
+        p = profile(user)
+        if not p or not p.otp:
+            return True
+        step = int(time.time() // 30)
+        if not re.fullmatch("[0-9]{6}", code or ""):
+            return False
+        otp = pyotp.TOTP(cipher.decrypt(p.otp))
+        matched = next((s for s in (step, step - 1, step + 1)
+                        if secrets.compare_digest(otp.at(s * 30), code)), None)
+        if matched is None:
+            return False
+        used = SecurityProfile.query.filter_by(user_id=user.id, otp=p.otp).filter(
+            SecurityProfile.last_step < matched).update({"last_step": matched}, synchronize_session=False)
+        db.session.commit()
+        return used == 1
+
+    panel.verify_totp = verify_totp
+
+    def reauthenticate(password, code=""):
+        ip, account = panel.login_client_ip(), current_user.username
+        if panel.login_retry_after(ip, account):
+            abort(429)
+        if not current_user.validate_password(password) or not verify_totp(current_user, code):
+            panel.register_login_failure(ip, account)
+            panel.record_login_audit(account, ip, "失败", "安全操作验证失败")
+            return False
+        return True
+
+    panel.reauthenticate = reauthenticate
+
+    @app.context_processor
+    def security_context():
+        if request.endpoint not in ("login", "system_settings"):
+            return {}
+        user = current_user if current_user.is_authenticated else User.query.first()
+        return dict(auth_mode=mode(user) if user else "none", passkey_ready=factor_management_ready(origin))
+
+    def gate():
+        if entry and not origin and request.host.split(":")[0].lower() not in ("127.0.0.1", "localhost"):
+            return "Not Found", 404
+        if origin and (not request.is_secure or request.host_url.rstrip("/") != origin):
+            return "Not Found", 404
+        if entry and session.get("entry_digest") != entry_digest:
+            if request.method == "GET" and secrets.compare_digest(request.path.encode(), ("/" + entry).encode()):
+                session.clear()
+                session["entry_digest"] = entry_digest
+                return redirect(url_for("login"))
+            if request.method in ("GET", "HEAD") and request.path in ("/", "/login"):
+                return render_template("entry_help.html"), 404, {"X-Console-Entry": "required"}
+            return "Not Found", 404
+        if entry and request.path == "/" + entry:
+            return redirect(url_for("login"))
+        if request.endpoint in ("static", "logout", "first_password"):
+            return
+        if current_user.is_authenticated:
+            p = profile(current_user)
+            if p and p.must_change:
+                if request.is_json or request.headers.get("X-CSRFToken"):
+                    return jsonify(error="请先修改临时密码"), 403
+                return redirect(url_for("first_password"))
+
+    # Verify the entry before CSRF or any handler can expose the login page.
+    app.before_request_funcs.setdefault(None, []).insert(0, gate)
+
+    @app.route("/first-password", methods=["GET", "POST"])
+    @login_required
+    def first_password():
+        p = profile(current_user)
+        if not p or not p.must_change:
+            return redirect(url_for("index"))
+        username = "" if p.must_rename else current_user.username
+        if request.method == "POST":
+            username = request.form.get("username", username).strip()
+            password = request.form.get("password", "")
+            if not username or len(username) > 20 or not username.isprintable():
+                flash("用户名须为 1–20 个可显示字符。")
+            elif p.must_rename and username.casefold() == current_user.username.casefold():
+                flash("请使用不同于初始用户名的新用户名。")
+            elif not strong_password(password):
+                flash(PASSWORD_RULE)
+            elif password != request.form.get("confirm"):
+                flash("两次输入的新密码不一致")
+            elif current_user.validate_password(password):
+                flash("不能继续使用临时密码")
+            else:
+                updated = SecurityProfile.query.filter_by(user_id=current_user.id, must_change=True).update(
+                    {"must_change": False, "must_rename": False}, synchronize_session=False)
+                if updated != 1:
+                    db.session.rollback()
+                    abort(403)
+                current_user.username = username
+                current_user.set_password(password)
+                rotate()
+                return redirect(url_for("system_settings", tab="account"))
+        return render_template("first_password.html", username=username, must_rename=p.must_rename)
+
+    def rotate():
+        AdminSession.query.filter_by(user_id=current_user.id).delete()
+        panel.issue_admin_session(current_user._get_current_object())
+
+    @app.cli.command("bootstrap-admin")
+    @click.option("--recover", is_flag=True, help="Reset password, authentication factors and sessions.")
+    def bootstrap_admin(recover):
+        user = User.query.first()
+        first_install = user is None
+        if user and not recover:
+            raise click.ClickException("已有管理员，拒绝覆盖。")
+        if not user:
+            user = User(username="admin_" + secrets.token_hex(4))
+            db.session.add(user)
+            db.session.flush()
+        password = secrets.token_urlsafe(24)
+        while not strong_password(password):
+            password = secrets.token_urlsafe(24)
+        user.set_password(password)
+        p = profile(user) or SecurityProfile(user_id=user.id)
+        if first_install:
+            p.must_rename = True
+        p.must_change, p.otp, p.passkey, p.last_step, p.counter = True, None, None, -1, 0
+        db.session.add(p)
+        AdminSession.query.delete()
+        panel.LoginLimit.query.delete()
+        db.session.commit()
+        instruction = "首次登录必须修改用户名和密码。" if p.must_rename else "登录后必须修改临时密码。"
+        click.echo(f"管理员：{user.username}\n临时密码：{password}\n{instruction}")
+
+    # Store secrets/challenges only in memory, bound to the originating browser.
+    pending, lock = {}, Lock()
+
+    def challenge(kind, user, value=None):
+        now = time.monotonic()
+        binding = (kind, user.id, user.password_hash, panel.csrf_token(), session.get("admin_token"))
+        with lock:
+            for key in list(pending):
+                if pending[key][0] <= now:
+                    pending.pop(key)
+            if value is not None:
+                if len(pending) >= 256 and binding not in pending:
+                    abort(429)
+                pending[binding] = (now + 180, value)
+                return
+            result = pending.pop(binding, None)
+        if not result:
+            abort(403)
+        return result[1]
+
+    @app.post("/security/factor")
+    @login_required
+    def factor():
+        if not factor_management_ready(origin):
+            return jsonify(error="请通过已配置的 HTTPS 域名管理验证器和 Passkey。"), 403
+        data = request.get_json()
+        if not isinstance(data, dict) or not all(isinstance(data.get(k, ""), str) for k in ("password", "code")):
+            abort(400)
+        action = data.get("action")
+        if action not in ("totp", "passkey", "disable", "confirm-totp", "confirm-passkey"):
+            abort(400)
+        if not action.startswith("confirm-") and not reauthenticate(data.get("password", ""), data.get("code", "")):
+            return jsonify(error="管理员密码或验证码错误"), 403
+        p = profile(current_user) or SecurityProfile(user_id=current_user.id)
+        if action == "disable":
+            p.otp, p.passkey, p.last_step, p.counter = None, None, -1, 0
+        elif p.otp or p.passkey:
+            return jsonify(error="请先关闭当前验证方式"), 409
+        elif action == "totp":
+            secret = pyotp.random_base32()
+            challenge("totp", current_user, secret)
+            uri = pyotp.TOTP(secret).provisioning_uri(current_user.username, issuer_name="Azure 100 Console")
+            svg = qrcode.make(uri, image_factory=qrcode.image.svg.SvgPathImage).to_string()
+            return jsonify(qr="data:image/svg+xml;base64," + base64.b64encode(svg).decode(), secret=secret)
+        elif action == "confirm-totp":
+            secret = challenge("totp", current_user)
+            step = int(time.time() // 30)
+            if not secrets.compare_digest(pyotp.TOTP(secret).at(step * 30).encode(), data.get("code", "").encode()):
+                return jsonify(error="验证码不正确，请重新扫码绑定"), 403
+            p.otp, p.last_step = cipher.encrypt(secret), step
+        elif not server:
+            return jsonify(error="请先配置 HTTPS 和固定域名"), 400
+        elif action == "passkey":
+            options, state = server.register_begin(
+                PublicKeyCredentialUserEntity(id=secrets.token_bytes(32), name=current_user.username, display_name=current_user.username),
+                user_verification=UserVerificationRequirement.REQUIRED)
+            challenge("register", current_user, state)
+            return jsonify(dict(options))
+        else:
+            state = challenge("register", current_user)
+            try:
+                auth = server.register_complete(state, data["credential"])
+                p.passkey, p.counter = bytes(auth.credential_data), auth.counter
+            except (ValueError, TypeError, KeyError, AttributeError):
+                return jsonify(error="Passkey 注册失败"), 400
+        db.session.add(p)
+        rotate()
+        panel.record_login_audit(current_user.username, panel.login_client_ip(), "成功", "已更改验证方式")
+        return jsonify(ok=True)
+
+    @app.post("/security/passkey")
+    def passkey_login():
+        user = User.query.first()
+        if current_user.is_authenticated or not server or not user or mode(user) != "passkey":
+            abort(403)
+        ip = panel.login_client_ip()
+        if panel.login_retry_after(ip, user.username):
+            abort(429)
+        p = profile(user)
+        key = AttestedCredentialData(p.passkey)
+        data = request.get_json()
+        if not isinstance(data, dict):
+            abort(400)
+        if data.get("action") == "begin":
+            options, state = server.authenticate_begin([key], user_verification=UserVerificationRequirement.REQUIRED)
+            challenge("login", user, state)
+            return jsonify(dict(options))
+        state = challenge("login", user)
+        try:
+            from fido2.webauthn import AuthenticationResponse
+            response = AuthenticationResponse.from_dict(data["credential"])
+            server.authenticate_complete(state, [key], response)
+            count = response.response.authenticator_data.counter
+            if count or p.counter:
+                if count <= p.counter:
+                    raise ValueError("Invalid counter")
+                p.counter = count
+        except (ValueError, TypeError, KeyError, AttributeError):
+            panel.register_login_failure(ip, user.username)
+            panel.record_login_audit(user.username, ip, "失败", "Passkey 验证失败")
+            return jsonify(error="Passkey 验证失败"), 403
+        panel.clear_login_failures(ip, user.username)
+        panel.issue_admin_session(user)
+        panel.record_login_audit(user.username, ip, "成功", "Passkey 登录")
+        return jsonify(ok=True)

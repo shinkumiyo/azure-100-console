@@ -1,0 +1,172 @@
+{% set csym = currency_symbol or '$' %}
+{% if cleanup_impact %}
+<div class="alert alert-success py-2 px-3 small mb-2 d-flex align-items-center justify-content-between gap-2 flex-wrap">
+    <div>
+        <i class="bi bi-shield-check me-1" aria-hidden="true"></i>
+        <strong>最近已核实清理（{{ cleanup_impact.verified_at }}）：</strong>{{ cleanup_impact.summary }}
+        · 订阅预计月费 {{ csym }}{{ '%.2f'|format(cleanup_impact.before_monthly) }} → {{ csym }}{{ '%.2f'|format(cleanup_impact.after_monthly) }}
+        {% if cleanup_impact.saved_monthly > 0 %}（每月省 {{ csym }}{{ '%.2f'|format(cleanup_impact.saved_monthly) }}）{% endif %}
+    </div>
+    <span class="text-success-emphasis">微软实际账单约 4–24h 同步</span>
+</div>
+{% endif %}
+{% for category in data.errors %}
+{% if category in ('disks', 'ips') %}
+<div class="alert alert-warning py-2 px-3 small mb-2">
+    {{ {'disks':'托管磁盘','ips':'公网 IP'}[category] }}读取失败，请检查订阅权限后重试。
+</div>
+{% endif %}
+{% endfor %}
+
+{% if system_groups %}
+<details class="small border rounded-3 p-2 mb-2">
+    <summary>Azure 系统资源</summary>
+    {% for rg in system_groups %}
+    <strong translate="no">{{ rg.name }}</strong> · <span>网络监控资源组，已保护。请在 Azure 门户查看详情。</span>
+    {% endfor %}
+</details>
+{% endif %}
+{% if rg_rows %}
+<div class="border rounded-3 p-2 mb-3 bg-white bg-opacity-75">
+    <div class="d-flex align-items-center justify-content-between mb-2 px-1">
+        <span class="fw-semibold small"><i class="bi bi-collection me-1 text-primary" aria-hidden="true"></i>资源组管理（共 {{ rg_rows|length }} 组 · 可整组彻底清除）</span>
+        <span class="small text-body-secondary">整组删除会移除所有资源，包括未列出的服务</span>
+    </div>
+    <div class="d-flex flex-column gap-2">
+        {% for rg in rg_rows %}
+        <div class="d-flex align-items-center justify-content-between gap-2 px-2 py-2 rounded-2 border {{ 'border-warning bg-warning-subtle bg-opacity-25' if rg.is_orphan else 'bg-light bg-opacity-50' }}">
+            <div class="min-w-0 small">
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <strong class="font-monospace">{{ rg.name }}</strong>
+                    {% if rg.location %}<span class="text-body-secondary">{{ rg.location }}</span>{% endif %}
+                    {% if not rg.vm_known %}
+                    <span class="badge text-bg-secondary">VM 清单不完整，请先同步</span>
+                    {% elif not rg.vm_names %}
+                    <span class="badge text-bg-light border text-dark">未发现 VM，可能包含其他资源</span>
+                    {% else %}
+                    <span class="badge text-bg-light border text-dark">VM: {{ rg.vm_names|join(', ') }}</span>
+                    {% endif %}
+                </div>
+                <div class="text-body-secondary mt-1">
+                    公网 IP {{ rg.ip_count }} 个 · 托管盘 {{ rg.disk_count }} 块
+                    · 附属月估 <strong>{{ csym }}{{ '%.2f'|format(rg.paid_monthly) }}/月</strong>
+                </div>
+            </div>
+            {% if credential is defined and rg.vm_known %}
+            <form method="post" action="{{ url_for('delete_vm', credential_id=credential.id) }}" class="m-0 flex-shrink-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
+                <input type="hidden" name="resource_group" value="{{ rg.name }}">
+                <input type="hidden" name="vm_name" value="{{ rg.name }}">
+                <input type="hidden" name="next" value="/fleet">
+                <button class="btn btn-sm {{ 'btn-danger' if rg.is_orphan else 'btn-outline-danger' }} py-1 px-2 text-nowrap" type="button"
+                        data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
+                        data-confirm-title="删除资源组 {{ rg.name }}"
+                        data-confirm-body="确定永久删除整个资源组「{{ rg.name }}」（含组内 {{ rg.vm_names|length }} 台 VM、{{ rg.ip_count }} 个公网 IP、{{ rg.disk_count }} 块磁盘）？未列出的服务也会永久删除。">
+                    <i class="bi bi-trash3 me-1" aria-hidden="true"></i>删资源组
+                </button>
+            </form>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
+<div class="inventory-grid">
+{% for category, title, icon in [('ips','公网 IP','bi-globe2'),('disks','托管磁盘','bi-hdd')] %}
+<div class="inventory-box">
+    <div class="d-flex align-items-center justify-content-between">
+        <span class="fw-semibold small"><i class="bi {{ icon }} me-1" aria-hidden="true"></i>{{ title }}</span>
+        <span class="badge text-bg-light border">{{ data[category]|length }}</span>
+    </div>
+    {% for item in data[category] %}
+    <div class="inventory-item">
+        <div class="min-w-0">
+            <div class="fw-semibold text-truncate" title="{{ item.name }}">{{ item.name }}</div>
+            <div class="small text-body-secondary">
+                {% if item.resource_group %}<span class="font-monospace">{{ item.resource_group }}</span> · {% endif %}{{ item.location }}
+                {% if category == 'ips' %}
+                    · <span class="font-monospace">{{ item.address }}</span> · {{ item.sku or 'Standard' }}{% if item.allocation %} ({{ item.allocation }}){% endif %}
+                    {% if (item.sku or '')|lower == 'basic' %}
+                    <span class="badge text-bg-warning ms-1">已退役 SKU</span>
+                    {% endif %}
+                {% else %}
+                    · {{ item.size }} GiB {{ item.sku }}
+                {% endif %}
+            </div>
+            <div class="small mt-1 d-flex flex-wrap align-items-center gap-1">
+                {% if item.monthly_cost is defined %}
+                <span class="badge {{ 'text-bg-danger' if item.monthly_cost > 0 else 'text-bg-success' }}">
+                    {{ csym }}{{ '%.2f'|format(item.monthly_cost) }}/月
+                </span>
+                {% endif %}
+                {% if item.attached and item.attached_vm %}
+                <span class="badge text-bg-light border text-dark">挂载：{{ item.attached_vm }}</span>
+                {% elif not item.attached %}
+                <span class="badge text-bg-warning text-dark">未挂载 · 核对清理</span>
+                {% endif %}
+                {% if item.billing_note %}
+                <span class="text-body-secondary">{{ item.billing_note }}</span>
+                {% endif %}
+            </div>
+        </div>
+        {% if credential is defined and category == 'ips' and item.resource_group %}
+        <div class="d-flex gap-1 align-items-center flex-shrink-0 flex-wrap justify-content-end">
+            {% if not item.attached %}
+            <form method="post" action="{{ url_for('delete_orphan_ip', credential_id=credential.id) }}" class="m-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
+                <input type="hidden" name="resource_group" value="{{ item.resource_group }}">
+                <input type="hidden" name="ip_name" value="{{ item.name }}">
+                <input type="hidden" name="next" value="/fleet">
+                <button class="btn btn-sm btn-outline-danger py-0 px-2 text-nowrap" type="button"
+                        data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
+                        data-confirm-title="删除闲置公网 IP"
+                        data-confirm-body="确定删除未关联任何机器的公网 IP「{{ item.name }}」（预计省 {{ csym }}{{ '%.2f'|format(item.monthly_cost or 0) }}/月）？释放后无法保证找回原地址。">
+                    删 IP
+                </button>
+            </form>
+            {% elif item.can_drop_v4 %}
+            <form method="post" action="{{ url_for('manage_vm_ipv6', credential_id=credential.id) }}" class="m-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
+                <input type="hidden" name="resource_group" value="{{ item.resource_group }}">
+                <input type="hidden" name="vm_name" value="{{ item.attached_vm }}">
+                <input type="hidden" name="ipv6_mode" value="drop_ipv4">
+                <input type="hidden" name="next" value="/fleet">
+                <button class="btn btn-sm btn-outline-danger py-0 px-2 text-nowrap" type="button"
+                        data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
+                        data-confirm-title="卸载并删除付费公网 IPv4"
+                        data-confirm-body="确定从 VM「{{ item.attached_vm }}」上卸载并删除公网 IPv4「{{ item.address }}」？可省 {{ csym }}{{ '%.2f'|format(item.monthly_cost or 0) }}/月，卸载后原有 IPv4 外网连接会断开，请确认已有 IPv6 或内网通道。">
+                    卸载删 IP
+                </button>
+            </form>
+            {% endif %}
+        </div>
+        {% elif credential is defined and category == 'disks' and item.resource_group %}
+        <div class="d-flex gap-1 align-items-center flex-shrink-0 flex-wrap justify-content-end">
+            {% if not item.attached %}
+            <form method="post" action="{{ url_for('delete_orphan_disk', credential_id=credential.id) }}" class="m-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
+                <input type="hidden" name="resource_group" value="{{ item.resource_group }}">
+                <input type="hidden" name="disk_name" value="{{ item.name }}">
+                <input type="hidden" name="next" value="/fleet">
+                <button class="btn btn-sm btn-outline-danger py-0 px-2 text-nowrap" type="button"
+                        data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
+                        data-confirm-title="删除未挂载磁盘"
+                        data-confirm-body="确定永久删除未挂载的磁盘「{{ item.name }}」（{{ item.size }} GiB，预计省 {{ csym }}{{ '%.2f'|format(item.monthly_cost or 0) }}/月）？数据将无法恢复。">
+                    删盘
+                </button>
+            </form>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+    {% else %}
+    <div class="small text-body-secondary mt-2">{{ '读取未完成' if category in data.errors else '暂无资源' }}</div>
+    {% endfor %}
+</div>
+{% endfor %}
+</div>

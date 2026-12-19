@@ -1,0 +1,167 @@
+{% if overview.warnings %}
+<div class="alert alert-warning py-2" role="status">
+    {% for warning in overview.warnings %}<div>{{ warning }}</div>{% endfor %}
+</div>
+{% endif %}
+
+<div class="cost-summary-grid mb-4">
+    <section class="cost-summary-card">
+        <div class="cost-summary-label">{{ (overview.previous_period ~ ' 累计消费') if overview.previous_period else '本月累计消费' }}</div>
+        <div class="cost-summary-value">{{ '%.2f'|format(overview.month_to_date) }} <small>{{ overview.currency }}</small></div>
+        <div class="cost-summary-hint">Azure 已返回的实际费用</div>
+    </section>
+    <section class="cost-summary-card">
+        <div class="cost-summary-label">最近一天消费</div>
+        <div class="cost-summary-value">{{ '%.2f'|format(overview.latest_daily_cost) }} <small>{{ overview.currency }}</small></div>
+        <div class="cost-summary-hint">{{ overview.data_through or '暂无费用日期' }}</div>
+    </section>
+    <section class="cost-summary-card">
+        <div class="cost-summary-label">{{ overview.previous_period or "本月" }}最高单日消费</div>
+        <div class="cost-summary-value">{{ '%.2f'|format(overview.peak_daily_cost) }} <small>{{ overview.currency }}</small></div>
+        <div class="cost-summary-hint">{{ overview.peak_daily_date or '暂无费用日期' }}</div>
+    </section>
+    <section class="cost-summary-card">
+        <div class="cost-summary-label">数据截至</div>
+        <div class="cost-summary-value cost-date-value">{{ overview.data_through or '暂无数据' }}</div>
+        <div class="cost-summary-hint">查询时间 {{ overview.fetched_at|local_datetime }} {{ current_user.timezone or 'Asia/Shanghai' }}</div>
+    </section>
+</div>
+
+{% if overview.evidence %}
+<section class="cost-section mb-4">
+    <h2 class="h6">计算与磁盘扣费核对</h2>
+    <div class="fw-semibold">{{ overview.evidence.summary }}</div>
+    <p class="small text-body-secondary mb-0 mt-1">{{ overview.evidence.note }} 仅统计已入账明细。</p>
+</section>
+{% endif %}
+
+{% if planner_analysis and credential %}
+{% set csym = planner_analysis.currency_symbol or '$' %}
+<div class="finance-bridge mb-4">
+    <div><strong>赠金余额</strong>
+        {% if planner_analysis.balance_confirmed %} {{ csym }}{{ '%.2f'|format(planner_analysis.calibrated_balance) }} · {{ plan.balance_updated_at|local_datetime }} 校准{% else %}待校准{% endif %}
+    </div>
+    <div><strong>现有资源</strong>
+        {% if planner_analysis.incomplete %}清单或单价不全{% else %}预计 {{ csym }}{{ '%.2f'|format(planner_analysis.resource_monthly) }}/月{% endif %}
+    </div>
+    <div><strong>到期前</strong>
+        {% if planner_analysis.cycle_available is not none %}
+            {{ '可支配' if planner_analysis.cycle_available >= 0 else '预算缺口' }} {{ csym }}{{ '%.2f'|format(planner_analysis.cycle_available|abs) }}
+        {% else %}待核对{% endif %}
+    </div>
+    <a href="{{ url_for('cost_planner', credential_id=credential.id) }}">查看预算规划 →</a>
+</div>
+{% if cleanup_impact %}
+<div class="alert alert-success py-2 px-3 small mb-4 d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <div>
+        <i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>
+        <strong>已核实删改与账单联动（{{ cleanup_impact.verified_at }}）：</strong>{{ cleanup_impact.summary }}
+        · 规划月耗 {{ cleanup_impact.currency_symbol or '$' }}{{ '%.2f'|format(cleanup_impact.before_monthly) }} → {{ cleanup_impact.currency_symbol or '$' }}{{ '%.2f'|format(cleanup_impact.after_monthly) }}
+        {% if cleanup_impact.saved_monthly > 0 %}（每月减少 {{ cleanup_impact.currency_symbol or '$' }}{{ '%.2f'|format(cleanup_impact.saved_monthly) }}）{% endif %}
+    </div>
+    <span class="text-success-emphasis">微软实际账单约 4–24h 停止累计</span>
+</div>
+{% endif %}
+{% if overview.currency and planner_analysis.currency and overview.currency != planner_analysis.currency %}
+<div class="alert alert-info py-2 px-3 small mb-4 d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <span>
+        {% if plan and plan.get('grant_history_note') and planner_analysis.currency == 'USD' %}
+        实际账单币种为 <strong>{{ overview.currency }}</strong>，但官方教育赠金接口按 <strong>{{ planner_analysis.currency }}</strong> 记账（{{ csym }}{{ '%.2f'|format(planner_analysis.calibrated_balance) }}）。如门户实际以 {{ overview.currency }} 计额，请进入规划设置切换币种并核对余额。
+        {% else %}
+        实际账单币种为 <strong>{{ overview.currency }}</strong>，当前成本规划仍设为 <strong>{{ planner_analysis.currency }}</strong>。
+        {% endif %}
+    </span>
+    <a class="btn btn-sm btn-outline-primary text-nowrap" href="{{ url_for('cost_planner', credential_id=credential.id) }}#finance-settings">
+        去「预算规划」设置计价币种 →
+    </a>
+</div>
+{% endif %}
+{% endif %}
+
+{% if overview.is_empty %}
+<div class="cost-empty-state">
+    <i class="bi bi-receipt" aria-hidden="true"></i>
+    <h2>本月暂无收费数据</h2>
+</div>
+{% else %}
+<section class="cost-section mb-4">
+    <div class="cost-section-heading">
+        <div>
+            <h2>每日消费趋势</h2>
+            <p>最近 14 个有费用数据的日期</p>
+        </div>
+    </div>
+    {% if overview.daily %}
+    <div class="cost-line-chart-wrap">
+        <svg class="cost-line-chart" data-cost-line-chart
+             data-chart-points='{{ overview.daily|tojson }}'
+             data-chart-currency="{{ overview.currency }}"
+             data-chart-min="{{ overview.chart_min_cost }}"
+             data-chart-max="{{ overview.chart_max_cost }}"
+             data-chart-zero-ratio="{{ overview.chart_zero_ratio }}"
+             role="img" aria-label="最近每日消费折线图"></svg>
+    </div>
+    {% else %}
+    <div class="cost-section-empty">暂无每日费用数据</div>
+    {% endif %}
+</section>
+
+<div class="cost-breakdown-grid">
+    <section class="cost-section">
+        <div class="cost-section-heading">
+            <div>
+                <h2>服务费用</h2>
+                <p>费用最高的 10 个服务</p>
+            </div>
+        </div>
+        {% if overview.services %}
+        <div class="table-panel cost-table-panel cost-service-table-panel">
+            <table class="table table-hover align-middle mb-0">
+                <thead><tr><th>服务</th><th class="text-end">占比</th><th class="text-end">费用</th></tr></thead>
+                <tbody>
+                    {% for service in overview.services %}
+                    <tr>
+                        <td><span class="cost-name" title="{{ service.name }}">{{ service.name }}</span></td>
+                        <td class="text-end text-body-secondary">{{ '%.1f'|format(service.share) }}%</td>
+                        <td class="text-end text-nowrap">{{ '%.2f'|format(service.cost) }} {{ overview.currency }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="cost-section-empty">暂无服务费用明细</div>
+        {% endif %}
+    </section>
+
+    <section class="cost-section">
+        <div class="cost-section-heading">
+            <div>
+                <h2>资源费用</h2>
+                <p>费用最高的 10 个资源</p>
+            </div>
+        </div>
+        {% if overview.resources %}
+        <div class="table-panel cost-table-panel cost-resource-table-panel">
+            <table class="table table-hover align-middle mb-0">
+                <thead><tr><th>资源</th><th>资源组</th><th class="text-end">费用</th></tr></thead>
+                <tbody>
+                    {% for resource in overview.resources %}
+                    <tr>
+                        <td>
+                            <span class="cost-name" title="{{ resource.name }}">{{ resource.name }}</span>
+                            <small class="cost-resource-type">{{ resource.resource_type }}</small>
+                        </td>
+                        <td><span class="cost-name" title="{{ resource.resource_group }}">{{ resource.resource_group }}</span></td>
+                        <td class="text-end text-nowrap">{{ '%.2f'|format(resource.cost) }} {{ overview.currency }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="cost-section-empty">暂无可关联到具体资源的费用</div>
+        {% endif %}
+    </section>
+</div>
+{% endif %}

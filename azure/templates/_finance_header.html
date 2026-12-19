@@ -1,0 +1,24 @@
+{% set planning = request.endpoint == 'cost_planner' %}
+<link rel="stylesheet" href="{{ url_for('static', filename='finance.css') }}">
+<div class="app-page-header finance-header mb-3">
+    <div>
+        <h1 class="app-page-title">费用概览</h1>
+        <p class="app-page-subtitle">查看本月费用、每日趋势和资源明细，规划赠金到期前的开支。</p>
+    </div>
+    {% if selected_credential %}
+    <div class="app-actions">
+        <a class="btn sync-hero-btn sync-hero-ghost" id="finance-deploy" href="{{ url_for('deploy_vm_panel',credential_id=selected_credential.id) }}">
+            <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>开机试算
+        </a>
+        <button class="btn sync-hero-btn" type="button" id="{{ 'planner-refresh-btn' if planning else 'cost-refresh' }}">
+            <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>{{ '同步资源与单价' if planning else '刷新账单' }}
+        </button>
+    </div>
+    {% endif %}
+</div>
+{% if selected_credential %}
+<nav class="finance-nav" aria-label="费用视图">
+    <a id="planner-cost-link" href="{{ url_for('cost_overview', credential_id=selected_credential.id) }}" {% if not planning %}aria-current="page"{% endif %}><i class="bi bi-receipt"></i>实际账单</a>
+    <a id="finance-plan-link" href="{{ url_for('cost_planner', credential_id=selected_credential.id) }}" {% if planning %}aria-current="page"{% endif %}><i class="bi bi-pie-chart"></i>预算规划</a>
+</nav>
+{% endif %}

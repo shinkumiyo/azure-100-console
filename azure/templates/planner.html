@@ -1,0 +1,298 @@
+{% extends 'base.html' %}
+{% block title %}Azure 100 赠金与成本规划 · Azure 100 Console{% endblock %}
+{% block content %}
+{% include '_finance_header.html' %}
+{% if credentials %}
+<div class="fleet-toolbar mb-4">
+    <div class="cost-account-form">
+        <label class="form-label fw-semibold mb-0" for="planner-account-select">当前订阅</label>
+        <select class="form-select form-select-sm" id="planner-account-select"
+                data-planner-url="{{ url_for('planner_data') }}" data-simulation-url="{{ url_for('planner_simulate') }}">
+            {% for cred in credentials %}
+            <option value="{{ cred.id }}" data-subscription="{{ cred.subscription_id }}" {% if selected_credential and cred.id == selected_credential.id %}selected{% endif %}>
+                {{ cred.account }} ({{ cred.subscription_id[:8] }}…)
+            </option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="d-flex align-items-center gap-3 flex-wrap small">
+        <span class="badge rounded-pill text-bg-light border text-dark d-none" id="p-currency-badge">USD ($)</span>
+        <span class="text-body-secondary" id="p-calibrated-at">上次校准：--</span>
+        <button class="btn sync-hero-btn sync-hero-secondary" type="button" id="sync-credit-btn">
+            <i class="bi bi-cloud-download" aria-hidden="true"></i>
+            同步赠金余额
+        </button>
+        <a href="https://www.microsoftazuresponsorships.com/" target="_blank" rel="noopener" class="text-decoration-none fw-semibold">
+            <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+            官网核对
+        </a>
+    </div>
+</div>
+<div class="mb-3 d-none" id="planner-sync-progress" aria-live="polite"></div>
+
+<div class="alert alert-warning py-2 px-3 small mb-3 d-none" id="sync-candidates-box" role="status">
+    <div class="fw-semibold mb-2" id="sync-candidates-msg"></div>
+    <div class="d-flex flex-wrap gap-2" id="sync-candidates-list"></div>
+</div>
+
+<details class="planner-panel finance-settings mb-3" id="finance-settings">
+    <summary><i class="bi bi-sliders me-2"></i>校准余额与到期日 · 设置免费权益和预算</summary>
+        <form id="plan-settings-form">
+            <div class="row g-2">
+                <div class="col-6 col-md-4">
+                    <label class="form-label small" for="p-currency">计价币种</label>
+                    <select class="form-select form-select-sm fw-semibold" id="p-currency">
+                        <option value="USD">USD ($) · 美元</option>
+                        <option value="GBP">GBP (£) · 英镑</option>
+                        <option value="EUR">EUR (€) · 欧元</option>
+                        <option value="CAD">CAD (CA$) · 加元</option>
+                        <option value="AUD">AUD (A$) · 澳元</option>
+                        <option value="JPY">JPY (¥) · 日元</option>
+                        <option value="HKD">HKD (HK$) · 港元</option>
+                        <option value="SGD">SGD (S$) · 新元</option>
+                        <option value="CNY">CNY (¥) · 人民币</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-4">
+                    <label class="form-label small" for="p-balance">当前剩余额度 (<span class="js-curr-sym">$</span>)</label>
+                    <input class="form-control form-control-sm fw-semibold" id="p-balance" required type="number" step="0.01" min="0" value="100">
+                </div>
+                <div class="col-6 col-md-4">
+                    <label class="form-label small" for="p-reset-date">赠金到期日</label>
+                    <input class="form-control form-control-sm" id="p-reset-date" type="date">
+                </div>
+                <div class="col-6 col-md-4">
+                    <label class="form-label small" for="p-free-until">免费权益截止日（新号通常同首年到期）</label>
+                    <input class="form-control form-control-sm" type="date" id="p-free-until">
+                </div>
+                <div class="col-6 col-md-4">
+                    <label class="form-label small" for="p-safety-reserve">预留安全费用 (<span class="js-curr-sym">$</span>)</label>
+                    <input class="form-control form-control-sm" id="p-safety-reserve" type="number" step="0.5" min="0" value="5">
+                </div>
+                <div class="col-6 col-md-4">
+                    <label class="form-label small" for="p-extra-budget">AI/流量月预留 (<span class="js-curr-sym">$</span>)</label>
+                    <input class="form-control form-control-sm" id="p-extra-budget" type="number" step="0.1" min="0" value="0">
+                </div>
+                <div class="col-12 d-none small text-info-emphasis" id="p-fx-note" role="status"></div>
+            </div>
+
+                    <div class="col-12">
+                        <label class="form-check small mt-1">
+                            <input class="form-check-input" type="checkbox" id="p-confirm-balance">
+                            我已核对赠金余额，更新校准时间
+                        </label>
+                    </div>
+            <details class="planner-advanced mt-3 border-top pt-2">
+                <summary class="small">抵扣规则、免费池配额和自定义单价</summary>
+                <div class="row g-2 mt-2">
+                    <div class="col-12">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="p-enable-free" checked>
+                            <label class="form-check-label small fw-semibold" for="p-enable-free">按本订阅的免费权益试算</label>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="p-free-hours">各机型免费时长 (h/月)</label>
+                        <input class="form-control form-control-sm" id="p-free-hours" type="number" step="1" min="0" value="750">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="p-free-disks">免费 P6 磁盘数</label>
+                        <input class="form-control form-control-sm" id="p-free-disks" type="number" step="1" min="0" value="2">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small" for="p-free-skus">免费池适用机型（逗号分隔）</label>
+                        <input class="form-control form-control-sm font-monospace" id="p-free-skus" type="text"
+                               value="Standard_B1s,Standard_B2ats_v2,Standard_B2pts_v2">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="p-ip-rate">Standard IP (<span class="js-curr-sym">$</span>/h)</label>
+                        <input class="form-control form-control-sm" id="p-ip-rate" type="number" step="0.0001" min="0" value="0.005">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="p-disk-rate">64G P6 月价 (<span class="js-curr-sym">$</span>/月)</label>
+                        <input class="form-control form-control-sm" id="p-disk-rate" type="number" step="0.01" min="0" value="5.28">
+                    </div>
+
+                    <div class="col-12">
+                        <label class="form-label small" for="p-rates">覆盖机型小时价（每行 Standard_机型=单价）</label>
+                        <textarea id="p-rates" class="form-control form-control-sm font-monospace" rows="2"
+                                  placeholder="Standard_D2s_v5=0.096"></textarea>
+                    </div>
+                </div>
+            </details>
+            <div class="d-grid mt-3">
+                <button class="btn btn-primary btn-sm" type="submit" id="save-plan-btn" disabled>
+                    <i class="bi bi-check2-circle" aria-hidden="true"></i>
+                    保存设置并重算
+                </button>
+            </div>
+        </form>
+</details>
+<div id="finance-dashboard" hidden>
+    <div class="d-flex flex-column gap-3">
+        <section class="finance-kpis" aria-label="账单和预算">
+            <article>
+                <span id="bill-label">本月已出账</span>
+                <strong id="bill-value">—</strong>
+                <small id="pk-cost-actual-text"></small>
+                <small id="pk-cost-evidence"></small>
+                <a id="pk-cost-actual-link" href="{{ url_for('cost_overview',credential_id=selected_credential.id) }}">查看账单明细 →</a>
+            </article>
+            <article>
+                <span>上次确认的赠金余额</span>
+                <strong id="pk-remaining">—</strong>
+                <small id="pk-calibrated"></small>
+                <small id="pk-reset-days"></small>
+            </article>
+            <article>
+                <span>维持现有资源 · 每月</span>
+                <strong id="resource-monthly">—</strong>
+                <small id="resource-note"></small>
+                <small>不含 AI 和流量预留</small>
+            </article>
+        </section>
+        <section class="finance-cycle" id="pk-verdict-box">
+            <div>
+                <div class="d-flex align-items-center gap-2"><span id="cycle-label">到期前可额外支配</span>
+                    <span class="badge rounded-pill text-bg-light text-dark" id="pk-verdict-badge">—</span>
+                </div>
+                <strong id="pk-runway">—</strong>
+                <div id="pk-verdict"></div>
+                <div id="pk-depletion"></div>
+            </div>
+            <dl>
+                <div><dt>到期前资源费</dt><dd id="cycle-resources">—</dd></div>
+                <div><dt>AI / 流量预算</dt><dd id="cycle-extra">—</dd></div>
+                <div><dt>保留不动的余额</dt><dd id="cycle-reserve">—</dd></div>
+            </dl>
+        </section>
+        <section class="free-evidence-strip d-none" id="free-evidence-strip" aria-label="免费权益核验佐证">
+            <div class="free-evidence-info">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="evidence-badge" id="ev-state-badge">免费权益佐证</span>
+                    <span class="small fw-semibold text-dark" id="ev-headline"></span>
+                </div>
+                <div class="d-flex flex-wrap gap-2 mt-1 small text-body-secondary" id="ev-chips"></div>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <a class="btn btn-sm btn-light border text-nowrap" id="ev-portal-link" href="https://portal.azure.com/" target="_blank" rel="noopener noreferrer">
+                    核对 Azure 免费用量 <i class="bi bi-box-arrow-up-right ms-1" aria-hidden="true"></i>
+                </a>
+                <button class="btn btn-sm btn-primary text-nowrap d-none" type="button" id="confirm-free-reset-btn">
+                    <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>
+                    采用赠金到期日设为免费截止日
+                </button>
+            </div>
+        </section>
+        <div id="snapshot-time" class="small text-body-secondary"></div>
+        <div class="planner-stat-grid">
+            <div class="planner-stat-card">
+                <div class="kpi-label">日均预算</div>
+                <div class="planner-stat-value" id="pk-daily">$--/天</div>
+                <div class="kpi-sub" id="pk-hourly">$-- / 小时</div>
+            </div>
+            <div class="planner-stat-card">
+                <div class="kpi-label">月预算合计</div>
+                <div class="planner-stat-value" id="pk-monthly">$--</div>
+                <div class="kpi-sub" id="pk-fullload">含 AI / 流量预留 $--/月</div>
+            </div>
+            <div class="planner-stat-card">
+                <div class="kpi-label">P6 抵扣与公网 IPv4</div>
+                <div class="planner-stat-value" id="pk-disk-val">-- / 2 盘</div>
+                <div class="kpi-sub" id="pk-ip-sub">公网 IP：-- 个</div>
+            </div>
+        </div>
+
+        <section class="planner-stat-card sku-allowance" aria-labelledby="allowance-title">
+            <header>
+                <h2 id="allowance-title">免费算力预估</h2>
+                <span id="allowance-caption"></span>
+            </header>
+            <ul id="allowance-list"></ul>
+        </section>
+
+        <div class="planner-panel monthly-detail" aria-labelledby="monthly-title">
+            <div class="monthly-heading">
+                <h2 id="monthly-title">预计月费 <span id="pk-total-tag"></span></h2>
+                <span id="pk-cost-summary"></span>
+            </div>
+            <dl class="monthly-parts">
+                {% for key, label, icon in [('ip','公网 IPv4','globe2'), ('compute','虚拟机计算','cpu'), ('disk','托管磁盘','device-hdd'), ('extra','AI / 流量预留','wallet2')] %}
+                <div id="part-{{ key }}">
+                    <dt><i class="bi bi-{{ icon }}" aria-hidden="true"></i>{{ label }}</dt>
+                    <dd><strong>—</strong><small></small></dd>
+                </div>
+                {% endfor %}
+            </dl>
+            <div id="pk-warnings" class="d-flex flex-column gap-2 my-3"></div>
+
+            <div class="table-responsive mt-2">
+                <h3 class="small fw-bold text-body-secondary mb-1"><i class="bi bi-hdd-rack me-1" aria-hidden="true"></i>虚拟机计算明细</h3>
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>VM 名称</th>
+                            <th>机型</th>
+                            <th>状态</th>
+                            <th>预计月时长</th>
+                            <th>预计抵扣</th>
+                            <th>计费算力</th>
+                            <th>绑定 IP 费</th>
+                            <th>计算 + 公网 IP</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pk-vm-tbody">
+                        <tr><td colspan="8" class="text-body-secondary small py-3 text-center">加载中…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="table-responsive mt-4">
+                <h3 class="small fw-bold text-body-secondary mb-1"><i class="bi bi-globe2 me-1" aria-hidden="true"></i>公网 IP 费用明细</h3>
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>IP 资源名 / 组</th>
+                            <th>公网地址</th>
+                            <th>协议与 SKU</th>
+                            <th>挂载状态</th>
+                            <th class="text-end">月估费用</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pk-ip-tbody">
+                        <tr><td colspan="5" class="text-body-secondary small py-3 text-center">加载中…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="table-responsive mt-4">
+                <h3 class="small fw-bold text-body-secondary mb-1"><i class="bi bi-hdd me-1" aria-hidden="true"></i>托管磁盘与 P6 抵扣明细</h3>
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>磁盘名 / 组</th>
+                            <th>容量与类型</th>
+                            <th>挂载状态</th>
+                            <th>免额核算</th>
+                            <th class="text-end">月估费用</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pk-disk-tbody">
+                        <tr><td colspan="5" class="text-body-secondary small py-3 text-center">加载中…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% else %}
+<div class="empty-state glass-subpanel p-5">
+    <p class="mb-3">还没有添加 Azure 订阅，先登录后即可使用成本规划中心。</p>
+    <a class="btn btn-primary" href="{{ url_for('index') }}">去登录 / 添加订阅</a>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='planner.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='azure-100.png') }}?v=3">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=notice4">
+    <title>{% block title %}Azure 100 Console{% endblock %}</title>
+</head>
+<body>
+{% if not request.is_secure %}
+<div class="http-warning" role="alert">
+    <button type="button" class="http-warning-toggle" aria-expanded="true" aria-controls="http-advice">
+        <i class="bi bi-shield-exclamation" aria-hidden="true"></i>
+        <strong>高风险 · 未启用 HTTPS</strong>
+        <i class="bi bi-chevron-up" aria-hidden="true"></i>
+    </button>
+</div>
+<div class="http-advice-slot">
+        <div id="http-advice">
+            <div>公网 HTTP 会明文传输密码和会话凭证。攻击者可能窃取登录权限、操作订阅并产生费用。</div>
+            <div><b>请仅通过本机或 SSH 隧道访问。</b> <span>在 VPS 输入</span> <kbd>az</kbd> <span>选择 5 配置 Caddy 自动 HTTPS 反向代理。强烈建议随后在「账号安全」绑定 Passkey 或验证器 2FA。</span></div>
+        </div>
+</div>
+{% endif %}
+<div class="app-page d-flex flex-column min-vh-100">
+    <header class="navbar navbar-expand-xl navbar-light app-navbar">
+        <div class="container app-container">
+            <a class="navbar-brand d-inline-flex align-items-center gap-2" href="{{ url_for('index') if current_user.is_authenticated else url_for('login') }}">
+                <img class="app-brand-logo" src="{{ url_for('static', filename='azure-100.png') }}?v=3" alt="">
+                <span>Azure 100 Console</span>
+            </a>
+            <button type="button" id="language-switch" class="btn btn-sm border language-switch" translate="no" aria-label="中文 / English">
+                <i class="bi bi-translate" aria-hidden="true"></i> <span>EN</span>
+            </button>
+            {% if current_user.is_authenticated %}
+            <button class="navbar-toggler border-0 shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#main-navbar" aria-controls="main-navbar" aria-expanded="false" aria-label="展开主导航">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="main-navbar">
+                <ul class="navbar-nav ms-auto align-items-md-center">
+                    <li class="nav-item">
+                        <a class="nav-link {% if request.endpoint in ('deploy_vm_panel', 'create_vm') %}active{% endif %}" href="{{ url_for('deploy_vm_panel') }}">
+                            <i class="bi bi-rocket-takeoff" aria-hidden="true"></i>
+                            <span>开机面板</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if request.endpoint == 'fleet_overview' %}active{% endif %}" href="{{ url_for('fleet_overview') }}">
+                            <i class="bi bi-grid-1x2" aria-hidden="true"></i>
+                            <span>实例管理</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if request.endpoint == 'index' %}active{% endif %}" href="{{ url_for('index') }}">
+                            <i class="bi bi-people" aria-hidden="true"></i>
+                            <span>账号管理</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if request.endpoint in ('cost_overview', 'cost_overview_data', 'cost_planner') %}active{% endif %}" href="{{ url_for('cost_overview') }}">
+                            <i class="bi bi-currency-dollar" aria-hidden="true"></i>
+                            <span>费用概览</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if request.endpoint == 'operation_logs' %}active{% endif %}" href="{{ url_for('operation_logs') }}">
+                            <i class="bi bi-list-task" aria-hidden="true"></i>
+                            <span>任务日志</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if request.endpoint == 'system_settings' %}active{% endif %}" href="{{ url_for('system_settings') }}">
+                            <i class="bi bi-gear" aria-hidden="true"></i>
+                            <span>系统设置</span>
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <form method="post" action="{{ url_for('logout') }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button class="nav-link border-0 bg-transparent" type="submit">
+                                <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
+                                <span>退出</span>
+                            </button>
+                        </form>
+                    </li>
+                </ul>
+            </div>
+            {% endif %}
+        </div>
+    </header>
+
+    <main class="app-main flex-grow-1{% block main_class %}{% endblock %}">
+        <div class="container app-container">
+            <section class="app-shell{% block shell_class %}{% endblock %}">
+                {% block content %}{% endblock %}
+            </section>
+        </div>
+    </main>
+
+    <footer class="app-footer">
+        <div class="container app-container text-center text-body-secondary">
+            <small class="app-footer-content">
+                <span>&copy; 2026 Azure 100 Console</span>
+            </small>
+        </div>
+    </footer>
+</div>
+
+{% set flash_messages = get_flashed_messages() %}
+{% if flash_messages %}
+<div class="toast-container position-fixed app-toast-container">
+    {% for message in flash_messages %}
+    <div class="toast app-toast" role="status" aria-live="polite" aria-atomic="true" data-bs-delay="4000">
+        <div class="d-flex align-items-center gap-3">
+            <span class="app-toast-icon" aria-hidden="true"><i class="bi bi-check-lg"></i></span>
+            <div class="toast-body flex-grow-1 p-0">{{ message }}</div>
+            <button type="button" class="btn-close app-toast-close" data-bs-dismiss="toast" aria-label="关闭"></button>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+
+<div class="modal fade" id="confirm-action-modal" tabindex="-1" aria-labelledby="confirm-action-title" aria-hidden="true">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <form class="modal-content" method="post" id="confirm-action-form">
+            <div class="modal-header">
+                <h1 class="modal-title fs-5" id="confirm-action-title">确认操作</h1>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-0 text-body-secondary" id="confirm-action-body"></p>
+                <div id="confirm-action-fields"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-light border" data-bs-dismiss="modal">取消</button>
+                <button type="submit" class="btn btn-danger" id="confirm-action-submit">
+                    <i class="bi bi-check-lg" aria-hidden="true"></i>
+                    确认
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="nsg-rules-modal" tabindex="-1" aria-labelledby="nsg-rules-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" method="post" id="nsg-rules-form">
+            <div class="modal-header">
+                <h1 class="modal-title fs-5" id="nsg-rules-title">配置安全组放行</h1>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div id="nsg-rules-hidden-fields"></div>
+                <p class="small text-body-secondary mb-3">更新绑定在该 VM 主网卡上的 Azure 网络安全组入站规则（同时生效于 IPv4 与 IPv6）。</p>
+                <div class="d-grid gap-2 small">
+                    <label class="form-check">
+                        <input class="form-check-input nsg-modal-radio" type="radio" name="nsg_mode" value="all">
+                        <span class="form-check-label fw-semibold">全部端口放行 (1-65535)</span>
+                    </label>
+                    <label class="form-check">
+                        <input class="form-check-input nsg-modal-radio" type="radio" name="nsg_mode" value="common" checked>
+                        <span class="form-check-label">仅放行常用 (22, 80, 443, 3389)</span>
+                    </label>
+                    <label class="form-check">
+                        <input class="form-check-input nsg-modal-radio" type="radio" name="nsg_mode" value="custom">
+                        <span class="form-check-label">指定端口列表</span>
+                    </label>
+                </div>
+                <div class="mt-2 d-none" id="nsg-modal-custom-wrap">
+                    <input class="form-control form-control-sm font-monospace" name="nsg_ports" id="nsg-modal-ports-input"
+                           value="22, 80, 443" placeholder="例如 22, 80, 443, 8080, 10000-20000">
+                    <div class="form-text small">如需继续保留 SSH 连接，请在列表中包含 22 端口。</div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-light border" data-bs-dismiss="modal">取消</button>
+                <button type="submit" class="btn btn-primary">
+                    <i class="bi bi-shield-check" aria-hidden="true"></i>
+                    应用安全组规则
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="ipv6-dualstack-modal" tabindex="-1" aria-labelledby="ipv6-dualstack-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <form class="modal-content" method="post" id="ipv6-dualstack-form">
+            <div class="modal-header">
+                <h1 class="modal-title fs-5" id="ipv6-dualstack-title">双栈网络 / IPv6 配置</h1>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div id="ipv6-dualstack-hidden-fields"></div>
+                <p class="small text-body-secondary mb-3">参考微软双栈网络规范：保留网卡主 IPv4 配置，为现有 VNet、子网与网卡补全免费公网 IPv6；就绪后也可卸除付费 IPv4。</p>
+                <div class="d-grid gap-3 small">
+                    <label class="form-check p-2 border rounded-3 bg-light bg-opacity-50">
+                        <input class="form-check-input ipv6-modal-radio" type="radio" name="ipv6_mode" value="enable_ipv6" id="ipv6-opt-enable" checked>
+                        <span class="form-check-label fw-semibold">
+                            追加双栈公网 IPv6（免费 $0/月）
+                            <span class="badge text-bg-success ms-1 d-none" id="ipv6-has-v6-badge">已有 IPv6</span>
+                        </span>
+                        <div class="text-body-secondary mt-1">自动为 VNet 添加 IPv6 地址空间、为当前子网配置 /64 前缀、创建 Standard 静态公网 IPv6 并绑定辅助网卡配置。</div>
+                    </label>
+                    <label class="form-check p-2 border rounded-3 bg-light bg-opacity-50">
+                        <input class="form-check-input ipv6-modal-radio" type="radio" name="ipv6_mode" value="upgrade_v4_standard" id="ipv6-opt-upgrade-v4">
+                        <span class="form-check-label fw-semibold text-primary">
+                            迁移为 Standard 静态 IPv4（替换已退役 Basic SKU）
+                            <span class="badge text-bg-secondary ms-1 d-none" id="ipv6-no-v4-upgrade-badge">无公网 IPv4</span>
+                        </span>
+                        <div class="text-body-secondary mt-1">先校验网卡/子网安全组避免失联，再新建 Standard 静态 IPv4 替换旧 Basic 地址（旧 IP 将变更并删除），完成后即可追加免费双栈 IPv6。</div>
+                    </label>
+                    <label class="form-check p-2 border rounded-3 bg-light bg-opacity-50">
+                        <input class="form-check-input ipv6-modal-radio" type="radio" name="ipv6_mode" value="drop_ipv4" id="ipv6-opt-drop-v4">
+                        <span class="form-check-label fw-semibold text-danger">
+                            卸载并删除公网 IPv4（每月省 $3.65 · 转纯 IPv6）
+                            <span class="badge text-bg-secondary ms-1 d-none" id="ipv6-no-v4-badge">无公网 IPv4</span>
+                        </span>
+                        <div class="text-body-secondary mt-1">仅移除公网 IPv4 资源（保留私网 IPv4 符合 Azure 网卡规范）。操作后原有 IPv4 外网连接将断开，建议先确认 IPv6 或 Cloudflare Tunnel 可用。</div>
+                    </label>
+                </div>
+                <div class="border border-info-subtle rounded-3 p-2 mt-3 bg-info bg-opacity-10 small">
+                    <div class="fw-semibold text-dark mb-1">
+                        <i class="bi bi-terminal me-1 text-info" aria-hidden="true"></i>
+                        重要提示：旧机 / DD 过的系统需在系统内开启 DHCPv6 才会拿到地址
+                    </div>
+                    <div class="text-body-secondary">
+                        Azure 仅在底层网卡绑定 IPv6；若执行完后 SSH 进系统发现 <code>ip -6 addr</code> 只有 <code>fe80::</code>，说明镜像默认只开了 DHCPv4。请先用原 IPv4 连入系统补开 DHCPv6，并实测 <code>curl -6</code> 与 IPv6 SSH 畅通后再考虑卸载 IPv4。
+                    </div>
+                    <details class="mt-2">
+                        <summary class="fw-semibold text-primary" style="cursor:pointer;">展开查看 Debian(含 DD) / Ubuntu 系统内配置命令</summary>
+                        <div class="mt-2 d-flex flex-column gap-2">
+                            <div class="text-body-secondary">
+                                <strong>1. DD / <code>ifupdown</code> 版 Debian（<code>/etc/network/interfaces</code>）：</strong>
+                            </div>
+                            <pre class="bg-white border rounded p-2 mb-0 font-monospace" id="ipv6-dd-setup-cmd" style="font-size:11px; white-space:pre-wrap;">apt-get update &amp;&amp; apt-get install -y isc-dhcp-client
+sysctl -w net.ipv6.conf.eth0.accept_ra=2 &amp;&amp; dhclient -6 -v eth0
+curl -6 -s https://api64.ipify.org &amp;&amp; echo
+
+# 确认打印出公网 IPv6 后，写入开机持久化 + IPv6 DNS（防卸载 v4 后无法解析域名）：
+printf "\niface eth0 inet6 dhcp\n        accept_ra 2\n" &gt;&gt; /etc/network/interfaces
+echo "net.ipv6.conf.eth0.accept_ra = 2" &gt; /etc/sysctl.d/99-azure-ipv6.conf
+printf "nameserver 2606:4700:4700::1111\nnameserver 2001:4860:4860::8888\n" &gt;&gt; /etc/resolv.conf</pre>
+                            <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                                <span class="text-body-secondary"><strong>2. Ubuntu / Netplan 镜像：</strong>在 <code>/etc/netplan/*.yaml</code> 网卡下加 <code>dhcp6: true</code> 后运行 <code>sudo netplan apply</code>（原版镜像也可直接重启尝试）。</span>
+                                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="ipv6-copy-guide-btn">
+                                    <i class="bi bi-clipboard" aria-hidden="true"></i> 复制 Debian 命令
+                                </button>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-light border" data-bs-dismiss="modal">取消</button>
+                <button type="submit" class="btn btn-primary" id="ipv6-dualstack-submit">
+                    <i class="bi bi-diagram-3" aria-hidden="true"></i>
+                    执行双栈配置
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script src="{{ url_for('static', filename='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
+<script src="{{ url_for('static', filename='locale.js') }}?v=notice4"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=notice4"></script>
+{% if request.endpoint in ('login','system_settings','first_password') %}<script src="{{ url_for('static',filename='admin-security.js') }}?v=migration3"></script>{% endif %}
+{% if request.endpoint == 'system_settings' %}<script src="{{ url_for('static',filename='migration.js') }}"></script>{% endif %}
+{% block scripts %}{% endblock %}
+</body>
+</html>

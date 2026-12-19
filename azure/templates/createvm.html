@@ -1,0 +1,647 @@
+{% extends 'base.html' %}
+
+{% block title %}开机面板 - Azure 100 Console{% endblock %}
+{% block main_class %} create-vm-main{% endblock %}
+{% block shell_class %} create-vm-shell{% endblock %}
+
+{% block content %}
+{% if not credential %}
+<div class="app-page-header mb-4">
+    <div>
+        <h1 class="app-page-title">开机面板</h1>
+        <p class="app-page-subtitle">选择订阅、机型与网络，预估部署后的月费</p>
+    </div>
+    <div class="app-actions">
+        <a class="btn btn-sm btn-primary" href="{{ url_for('index') }}">
+            <i class="bi bi-people" aria-hidden="true"></i>
+            去账号管理导入订阅
+        </a>
+    </div>
+</div>
+<div class="glass-subpanel p-4 text-center">
+    <p class="mb-2 fw-semibold">还没有可用的 Azure 订阅</p>
+    <p class="small text-body-secondary mb-3">请先在「账号管理」使用微软设备码一键登录，或添加服务主体凭据。</p>
+    <a class="btn btn-sm btn-primary" href="{{ url_for('index') }}">前往账号管理</a>
+</div>
+{% else %}
+<div class="app-page-header mb-3">
+    <div>
+        <h1 class="app-page-title">开机面板 · {{ credential.account }}</h1>
+        <p class="app-page-subtitle">
+            规划余额 ${{ '%.2f'|format(plan.get('credit_balance', 100.0)) }}
+            {% if plan.get('reset_date') %} · 到期 {{ plan.get('reset_date') }}{% endif %}
+            · 按当前配置估算月费
+        </p>
+    </div>
+    <div class="app-actions">
+        {% if all_credentials|length > 1 %}
+        <select class="form-select form-select-sm" id="deploy-account-select" aria-label="切换开机订阅" style="min-width: 170px;">
+            {% for acc in all_credentials %}
+            <option value="{{ url_for('deploy_vm_panel', credential_id=acc.id) }}" {% if acc.id == credential.id %}selected{% endif %}>
+                {{ acc.account }}
+            </option>
+            {% endfor %}
+        </select>
+        {% endif %}
+        <a class="btn btn-sm btn-light border" href="{{ url_for('vm_list', credential_id=credential.id) }}">
+            <i class="bi bi-hdd-stack" aria-hidden="true"></i>
+            本账号 VM 列表
+        </a>
+        <a class="btn btn-sm btn-light border" href="{{ url_for('cost_planner', credential_id=credential.id) }}">
+            <i class="bi bi-piggy-bank" aria-hidden="true"></i>
+            成本规划
+        </a>
+    </div>
+</div>
+
+{% if errors %}
+<div class="alert alert-danger d-flex align-items-start gap-2" role="alert">
+    <i class="bi bi-exclamation-circle flex-shrink-0" aria-hidden="true"></i>
+    <div>{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>
+</div>
+{% endif %}
+
+{% if quick_locations %}
+<div class="glass-subpanel p-3 mb-3" id="allowed-regions-banner">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+        <span class="small fw-semibold">
+            <i class="bi bi-geo-alt-fill text-primary me-1" aria-hidden="true"></i>
+            {% if is_full_region %}
+            未读到区域限制，可能是全区号。下方列出 {{ quick_locations|length }} 个常用区域，请先核实配额。
+            {% else %}
+            策略允许区域（{{ allowed_locations|length }} 个）：先查一次哪些能开、剩多少核配额
+            {% endif %}
+        </span>
+        <button class="btn btn-primary sync-hero-btn text-nowrap" type="button" id="scan-all-allowed-btn"
+                data-scan-url="{{ url_for('scan_allowed_regions', credential_id=credential.id) }}">
+            <i class="bi bi-radar me-1" aria-hidden="true"></i>
+            {% if is_full_region %}一键查常用区配额{% else %}一键查允许区配额{% endif %}
+        </button>
+    </div>
+    <div class="d-flex flex-wrap gap-2" id="allowed-region-pills">
+        {% for loc in quick_locations %}
+        <button type="button" class="btn btn-sm {% if values.get('location') == loc %}btn-primary{% else %}btn-outline-secondary{% endif %} allowed-loc-pill"
+                data-location="{{ loc }}">
+            {{ location_labels.get(loc, loc) }} ({{ loc }})
+        </button>
+        {% endfor %}
+    </div>
+    <div class="mt-2 d-none" id="scan-matrix-wrap"></div>
+</div>
+{% endif %}
+
+<div class="glass-subpanel p-3 mb-3" id="existing-vms-panel"
+     data-sync-url="{{ url_for('planner_data', credential_id=credential.id, refresh=1) }}">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div class="d-flex flex-wrap align-items-center gap-2 small">
+            <span class="fw-semibold">
+                <i class="bi bi-hdd-stack-fill text-primary me-1" aria-hidden="true"></i>
+                {% set synced = planner_analysis and not planner_analysis.incomplete %}
+                本订阅已开实例（<span id="existing-vms-count">{{ existing_vms|length if synced or existing_vms else '—' }}</span> 台）
+            </span>
+            <span class="badge text-bg-light border text-dark" id="existing-disks-badge">
+                P6 免费盘 {{ planner_analysis.free_disks_used if synced else '—' }}/{{ planner_analysis.free_disks_limit if planner_analysis is defined and planner_analysis else 2 }}
+            </span>
+            <span class="badge text-bg-light border text-dark" id="existing-ips-badge">
+                公网 IPv4 {{ planner_analysis.total_ip_count if synced else '—' }} 个
+            </span>
+        </div>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="small text-body-secondary" id="existing-vms-sync-status"></span>
+            <button class="btn btn-primary sync-hero-btn sync-hero-secondary text-nowrap" type="button" id="sync-existing-vms-btn">
+                <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>
+                同步现存实例 · 核对免费池
+            </button>
+        </div>
+    </div>
+    <div class="mt-2 d-none" id="existing-vms-progress" aria-live="polite"></div>
+    <div class="existing-vms-chips mt-2" id="existing-vms-list">
+        {% if existing_vms %}
+            {% for v in existing_vms %}
+            <span class="existing-vm-chip">
+                <strong>{{ v.name }}</strong>
+                <span>· {{ v.location }}</span>
+                <span>· <code>{{ (v.sku or '-')|replace('Standard_', '') }}</code></span>
+                <span>· {{ v.power_state }}</span>
+                {% if v.free_hours_covered and v.free_hours_covered > 0 %}
+                <span class="text-success">· 已抵扣 {{ v.free_hours_covered|int }}h</span>
+                {% endif %}
+                {% if v.ip_count and v.ip_count > 0 %}
+                <span class="text-warning-emphasis">· IP ${{ '%.2f'|format(v.ip_monthly_cost or 0) }}/月</span>
+                {% endif %}
+            </span>
+            {% endfor %}
+        {% else %}
+            <span class="small text-body-secondary">{% if synced %}当前订阅暂无 VM。{% else %}尚未完成资源同步，请点击「同步现存实例」核实免费额度占用。{% endif %}</span>
+        {% endif %}
+    </div>
+</div>
+
+<form method="post" action="{{ url_for('create_vm', credential_id=credential.id) }}" id="create-vm-form"
+      data-region-check-url="{{ url_for('region_availability_check', credential_id=credential.id) }}"
+      data-simulate-url="{{ url_for('planner_simulate') }}"
+      data-credential-id="{{ credential.id }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
+    <input type="hidden" name="sku_arch" id="vm-sku-arch" value="{{ values.get('sku_arch', 'x64') }}">
+    <input type="hidden" name="with_public_ip_present" value="1">
+    <input type="hidden" name="size" id="vm-size-value" value="{{ values.get('size', 'Standard_B2ats_v2') }}">
+
+    <div class="row app-form-grid">
+        <div class="col-md-6">
+            <label class="form-label" for="vm-name">名称</label>
+            <input class="form-control form-control-sm" id="vm-name" type="text" name="tag" value="{{ values.get('tag', '') }}"
+                   maxlength="64" placeholder="例如 sub1-node1" autocomplete="off" required>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label" for="vm-location">位置</label>
+            <div class="input-group">
+                <select class="form-select" id="vm-location" name="location" required>
+                    {% if allowed_locations %}
+                    <optgroup label="当前订阅允许的区域（可直接部署）">
+                        {% for loc in allowed_locations %}
+                        <option value="{{ loc }}" {% if values.get('location') == loc %}selected{% endif %}>{{ location_labels.get(loc, loc) }} ({{ loc }})</option>
+                        {% endfor %}
+                    </optgroup>
+                    <optgroup label="策略限制区域（不可部署）" disabled>
+                        {% for value, label in locations if value not in allowed_locations %}
+                        <option value="{{ value }}" disabled>{{ label }} ({{ value }}) [策略禁止]</option>
+                        {% endfor %}
+                    </optgroup>
+                    {% else %}
+                        {% for value, label in locations %}
+                        <option value="{{ value }}" {% if values.get('location', 'eastasia') == value %}selected{% endif %}>{{ label }} ({{ value }})</option>
+                        {% endfor %}
+                    {% endif %}
+                </select>
+                <button class="btn btn-primary sync-hero-btn text-nowrap" type="button" id="check-region-btn">
+                    <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>
+                    同步本区机型与报价
+                </button>
+            </div>
+        </div>
+
+        <div class="col-12">
+            <div class="glass-subpanel p-3">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                    <div class="btn-group btn-group-sm" role="group" aria-label="开机模式切换" id="deploy-mode-tabs">
+                        <button type="button" class="btn btn-primary deploy-mode-tab" data-mode="free">
+                            <i class="bi bi-gift me-1" aria-hidden="true"></i>学生机型
+                        </button>
+                        <button type="button" class="btn btn-outline-primary deploy-mode-tab" data-mode="spot">
+                            <i class="bi bi-lightning-charge me-1" aria-hidden="true"></i>Spot 抢占式专场
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary deploy-mode-tab" data-mode="other">
+                            <i class="bi bi-sliders me-1" aria-hidden="true"></i>其他机型单开
+                        </button>
+                    </div>
+                    <span class="small text-body-secondary" id="region-check-status">正在读取本区快照…</span>
+                </div>
+
+                <div class="mb-3 d-none" id="region-check-progress" aria-live="polite"></div>
+                <div class="quota-chips mb-3" id="region-quotas"></div>
+
+                <!-- Mode 1: Free 750h Pool only -->
+                <div id="mode-panel-free">
+                    <div class="small text-body-secondary mb-2">
+                        符合条件的新客户首 12 个月内，每种指定机型各享 750 小时/月，同机型多台共享。
+                    </div>
+                    <div class="sku-grid" id="region-sku-cards">
+                        {% for sku_name, meta in sku_catalog.items() %}
+                        <button type="button" class="sku-card {% if values.get('size', 'Standard_B2ats_v2') == sku_name %}is-selected{% endif %}"
+                                data-sku="{{ sku_name }}" data-arch="{{ meta.arch }}" data-mode="free">
+                            <div class="d-flex justify-content-between align-items-center gap-1">
+                                <strong class="small">{{ sku_name.replace('Standard_', '') }}</strong>
+                                <span class="badge text-bg-success">候选机型</span>
+                            </div>
+                            <div class="small text-body-secondary mt-1">{{ meta.vcpus }}C {{ meta.memory_gb|int if meta.memory_gb >= 1 else meta.memory_gb }}G · {{ meta.arch }}</div>
+                            <div class="small text-muted mt-1">{{ meta.note }}</div>
+                        </button>
+                        {% endfor %}
+                    </div>
+                    <div id="sku-allowance" class="small text-secondary mt-2" aria-live="polite"></div>
+                </div>
+
+                <!-- Mode 2: Dedicated Spot Preemptible Panel -->
+                <div id="mode-panel-spot" class="d-none">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                        <div class="series-filter-bar" id="spot-series-filters">
+                            <button type="button" class="btn btn-primary series-filter-btn" data-target="spot" data-series="ALL">全部</button>
+                            <button type="button" class="btn btn-outline-secondary series-filter-btn" data-target="spot" data-series="D">D 通用</button>
+                            <button type="button" class="btn btn-outline-secondary series-filter-btn" data-target="spot" data-series="B">B 突发</button>
+                            <button type="button" class="btn btn-outline-secondary series-filter-btn" data-target="spot" data-series="E">E 大内存</button>
+                            <button type="button" class="btn btn-outline-secondary series-filter-btn" data-target="spot" data-series="F">F 计算</button>
+                            <button type="button" class="btn btn-outline-secondary series-filter-btn" data-target="spot" data-series="ARM64">ARM64</button>
+                        </div>
+                        <input type="search" class="form-control form-control-sm" id="spot-sku-search" style="max-width:200px;min-height:32px;"
+                               placeholder="搜索机型或核数，如 D4 / 8G">
+                    </div>
+                    <div class="small text-body-secondary mb-2">
+                        抢占式实例按动态低价计费，支持 B / D / E / F 等多系列大机型；容量紧缺时可能被回收，停止释放后磁盘仍计费。
+                    </div>
+                    <div class="sku-browser-scroll">
+                        <div class="sku-grid" id="spot-bargain-cards"></div>
+                    </div>
+                </div>
+
+                <!-- Mode 3: Separate Other / Custom SKU Picker -->
+                <div id="mode-panel-other" class="d-none">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                        <div class="series-filter-bar" id="other-series-filters">
+                            <button type="button" class="btn btn-primary series-filter-btn" data-target="other" data-series="ALL">全部</button>
+                            <button type="button" class="btn btn-outline-secondary series-filter-btn" data-target="other" data-series="B">B 突发</button>
+                            <button type="button" class="btn btn-outline-secondary series-filter-btn" data-target="other" data-series="D">D 通用</button>
+                            <button type="button" class="btn btn-outline-secondary series-filter-btn" data-target="other" data-series="E">E 大内存</button>
+                            <button type="button" class="btn btn-outline-secondary series-filter-btn" data-target="other" data-series="F">F 计算</button>
+                            <button type="button" class="btn btn-outline-secondary series-filter-btn" data-target="other" data-series="ARM64">ARM64</button>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <input type="search" class="form-control form-control-sm" id="other-sku-search" style="max-width:190px;min-height:32px;"
+                                   placeholder="搜索如 D2 / B4 / 16G">
+                            <div class="form-check form-switch mb-0 text-nowrap">
+                                <input class="form-check-input" type="checkbox" role="switch" id="vm-use-spot" name="use_spot" value="1"
+                                       {% if values.get('use_spot') %}checked{% endif %}>
+                                <label class="form-check-label small fw-semibold" for="vm-use-spot">
+                                    启用 Spot 计费
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="sku-browser-scroll mb-2">
+                        <div class="sku-grid" id="other-sku-cards"></div>
+                    </div>
+                    <div>
+                        <label class="form-label small mb-1 text-body-secondary" for="vm-other-size">快速下拉定位（与上方卡片同步）</label>
+                        <select class="form-select form-select-sm" id="vm-other-size">
+                            {% for value, label in sizes %}
+                            <option value="{{ value }}" data-arch="{{ sku_catalog[value].arch if value in sku_catalog else 'x64' }}">{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-8">
+            <div class="d-flex align-items-center justify-content-between mb-1">
+                <label class="form-label mb-0" for="vm-os">
+                    系统镜像 <span class="badge text-bg-light border text-dark ms-1" id="vm-arch-badge">仅显示 x64 镜像</span>
+                </label>
+                <div class="btn-group btn-group-sm" role="group" aria-label="系统分类切换">
+                    <button type="button" class="btn btn-primary os-family-btn py-0 px-2" data-family="linux">Linux</button>
+                    <button type="button" class="btn btn-outline-secondary os-family-btn py-0 px-2" data-family="windows" id="os-family-win-btn">Windows</button>
+                </div>
+            </div>
+            <select class="form-select form-select-sm" id="vm-os" name="os" required>
+                <optgroup label="Linux 镜像（Debian 13 首选，含 Ubuntu / AlmaLinux）" id="os-group-linux">
+                    {% for value, image in images.items() if not image.get('hidden') and image.get('os_family') == 'linux' %}
+                    <option value="{{ value }}" data-arch="{{ image.architecture }}" data-family="linux" data-min-disk="{{ image.get('min_disk_gb', 0) }}"
+                            {% if values.get('os', 'Debian_13_X64') == value %}selected{% endif %}>{{ image.display }}</option>
+                    {% endfor %}
+                </optgroup>
+                <optgroup label="Windows 镜像（x64 / 名称<=15字符 / 含 Server 与 Win11）" id="os-group-windows">
+                    {% for value, image in images.items() if not image.get('hidden') and image.get('os_family') == 'windows' %}
+                    <option value="{{ value }}" data-arch="{{ image.architecture }}" data-family="windows" data-min-disk="{{ image.get('min_disk_gb', 0) }}"
+                            {% if values.get('os', 'Debian_13_X64') == value %}selected{% endif %}>{{ image.display }}</option>
+                    {% endfor %}
+                </optgroup>
+            </select>
+            <div class="form-text text-warning small d-none mt-1" id="os-disk-hint"></div>
+        </div>
+        <div class="col-md-4">
+            <label class="form-label" for="vm-count">数量</label>
+            <select class="form-select form-select-sm" id="vm-count" name="count" required>
+                {% for count in range(1, 6) %}
+                <option value="{{ count }}" {% if values.get('count', 1)|int == count %}selected{% endif %}>{{ count }} 台</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label" for="vm-disk">系统盘容量</label>
+            <select class="form-select form-select-sm" id="vm-disk" name="disk" required>
+                {% for disk_size in disk_sizes %}
+                <option value="{{ disk_size }}" {% if values.get('disk', 64)|int == disk_size %}selected{% endif %}>
+                    {{ disk_size }} GB
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-md-6">
+            <label class="form-label" for="vm-disk-type">磁盘类型</label>
+            <select class="form-select form-select-sm" id="vm-disk-type" name="disk_type">
+                {% for dt_val, dt_label in disk_types %}
+                <option value="{{ dt_val }}" {% if values.get('disk_type', 'Premium_LRS') == dt_val %}selected{% endif %}>{{ dt_label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="col-12 d-none" id="disk-paid-warning">
+            <div class="alert alert-warning small py-2 mb-0" id="disk-paid-alert">
+                此配置不按 P6 权益抵扣，预计产生磁盘费用。
+            </div>
+        </div>
+
+        <div class="col-12">
+            <div class="glass-subpanel p-3 border" id="public-ip-guard-box">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" role="switch" id="vm-with-public-ip" name="with_public_ip" value="1"
+                               {% if values.get('with_public_ip', True) %}checked{% endif %}>
+                        <label class="form-check-label small fw-semibold" for="vm-with-public-ip">
+                            分配 Standard 静态公网 IPv4
+                        </label>
+                    </div>
+                    <span class="badge text-bg-warning text-dark" id="ip-guard-badge">IPv4 按保留时长计费</span>
+                </div>
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" role="switch" id="vm-with-ipv6" name="with_ipv6" value="1"
+                               {% if values.get('with_ipv6', False) %}checked{% endif %}>
+                        <label class="form-check-label small fw-semibold text-primary" for="vm-with-ipv6">
+                            附加公网 IPv6（需客户端支持 IPv6）
+                        </label>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12">
+            <div class="glass-subpanel p-3 border" id="nsg-guard-box">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                    <span class="small fw-semibold">
+                        <i class="bi bi-shield-lock text-primary me-1" aria-hidden="true"></i>
+                        安全组入站放行（NSG 端口规则）
+                    </span>
+                    <span class="badge text-bg-light border text-dark">同步覆盖 IPv4 与 IPv6 入站</span>
+                </div>
+                <div class="d-flex flex-wrap gap-3 align-items-center small">
+                    <label class="form-check form-check-inline mb-0">
+                        <input class="form-check-input nsg-mode-radio" type="radio" name="nsg_mode" value="all"
+                               {% if values.get('nsg_mode', 'common') == 'all' %}checked{% endif %}>
+                        <span class="form-check-label">全部端口放行 (1-65535，请谨慎)</span>
+                    </label>
+                    <label class="form-check form-check-inline mb-0">
+                        <input class="form-check-input nsg-mode-radio" type="radio" name="nsg_mode" value="common"
+                               {% if values.get('nsg_mode', 'common') == 'common' %}checked{% endif %}>
+                        <span class="form-check-label">仅放行常用 (SSH 22 / HTTP 80 / HTTPS 443 / Windows 3389)</span>
+                    </label>
+                    <label class="form-check form-check-inline mb-0">
+                        <input class="form-check-input nsg-mode-radio" type="radio" name="nsg_mode" value="custom"
+                               {% if values.get('nsg_mode') == 'custom' %}checked{% endif %}>
+                        <span class="form-check-label">自定义端口</span>
+                    </label>
+                </div>
+                <div class="mt-2 {% if values.get('nsg_mode') != 'custom' %}d-none{% endif %}" id="nsg-custom-ports-wrap">
+                    <input class="form-control form-control-sm font-monospace" id="vm-nsg-ports" name="nsg_ports"
+                           value="{{ values.get('nsg_ports', '22, 80, 443') }}" placeholder="例如 22, 80, 443, 8000-9000">
+                    <div class="form-text small">英文逗号分隔单个端口或范围（如需 SSH 连入请保留 22）。</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12">
+            <label class="form-label" for="vm-custom">自定义脚本（Base64，可放 CF Tunnel / Tailscale / 初始化命令）</label>
+            <textarea class="form-control form-control-sm font-monospace" id="vm-custom" name="custom" rows="3" spellcheck="false">{{ values.get('custom', '') }}</textarea>
+        </div>
+
+    </div>
+    <aside id="create-vm-cost-preview" aria-label="费用清单"
+           data-coin-audio-url="{{ custom_coin_url or '' }}"
+           data-currency="{{ plan_currency or 'USD' }}"
+           data-currency-symbol="{{ currency_symbol or '$' }}"
+           data-open-receipt-id="{{ open_receipt_id or '' }}">
+        <div class="quote-head">
+            <div class="quote-head-top">
+                <div class="card-brand-cluster">
+                    <span class="bank-chip-mark" id="bank-chip-mark" aria-hidden="true"></span>
+                    <svg class="card-nfc-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+                        <path d="M7.5 15.5a5 5 0 0 0 0-7"/>
+                        <path d="M11 17.5a8.5 8.5 0 0 0 0-11"/>
+                        <path d="M14.5 19.5a12 12 0 0 0 0-15"/>
+                    </svg>
+                    <div class="card-wordmark-wrap">
+                        <span class="card-wordmark">AZURE<span class="card-wordmark-num">100</span></span>
+                        <span class="card-sub-engraving" id="card-currency-engraving">STUDENT · {{ plan_currency or 'USD' }}</span>
+                    </div>
+                </div>
+                <button type="button" class="quote-sound-btn" id="quote-sound-toggle" title="开关扣费与打字机出票音效">
+                    <i class="bi bi-volume-up-fill" id="quote-sound-icon" aria-hidden="true"></i>
+                    <span id="quote-sound-label">音效</span>
+                </button>
+            </div>
+            <div class="bank-vault-row" aria-label="按当前配置预估一个月后的余额">
+                <div class="vault-head-line">
+                    <div class="vault-label-group">
+                        <span class="bank-vault-label">当前余额</span>
+                        <span class="vault-orig-bal" id="bank-bal-before">—</span>
+                    </div>
+                    <div class="vault-result-group">
+                        <span class="vault-deduct-pill" id="bank-deduct">-{{ currency_symbol or '$' }}0.00/月</span>
+                        <strong class="vault-remain-num" id="bank-bal-after">—</strong>
+                    </div>
+                </div>
+                <div class="vault-meter-track" aria-hidden="true">
+                    <div class="vault-meter-remain is-full" id="vault-meter-remain"></div>
+                    <div class="vault-meter-deduct" id="vault-meter-deduct"></div>
+                </div>
+            </div>
+            <span class="small opacity-75">本次新增月费</span>
+            <div class="quote-hero-line">
+                <div class="quote-total-wrap">
+                    <strong id="quote-total">—</strong>
+                    <span class="exempt-check" id="check-total" title="已获全额豁免" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg>
+                    </span>
+                </div>
+                <div class="coin-tray" id="coin-tray" aria-hidden="true">
+                    <svg viewBox="0 0 158 96" xmlns="http://www.w3.org/2000/svg" focusable="false">
+                        <defs>
+                            <radialGradient id="coin-glow" cx="50%" cy="50%" r="50%">
+                                <stop offset="0%" stop-color="#fde047" stop-opacity=".42"/>
+                                <stop offset="55%" stop-color="#f59e0b" stop-opacity=".16"/>
+                                <stop offset="100%" stop-color="#001f21" stop-opacity="0"/>
+                            </radialGradient>
+                            <linearGradient id="coin-edge" x1="0%" y1="0%" x2="100%" y2="0%">
+                                <stop offset="0%" stop-color="#7c3608"/>
+                                <stop offset="18%" stop-color="#f5b832"/>
+                                <stop offset="36%" stop-color="#fff3b0"/>
+                                <stop offset="56%" stop-color="#d97706"/>
+                                <stop offset="82%" stop-color="#facc15"/>
+                                <stop offset="100%" stop-color="#78350f"/>
+                            </linearGradient>
+                            <radialGradient id="coin-face" cx="35%" cy="28%" r="72%">
+                                <stop offset="0%" stop-color="#fffef2"/>
+                                <stop offset="28%" stop-color="#fde047"/>
+                                <stop offset="72%" stop-color="#f59e0b"/>
+                                <stop offset="100%" stop-color="#b45309"/>
+                            </radialGradient>
+                            <radialGradient id="coin-mint-face" cx="35%" cy="28%" r="72%">
+                                <stop offset="0%" stop-color="#ecfdf5"/>
+                                <stop offset="35%" stop-color="#6ee7b7"/>
+                                <stop offset="100%" stop-color="#059669"/>
+                            </radialGradient>
+                            <g id="gold-piece">
+                                <ellipse cx="0" cy="6.2" rx="19.5" ry="7.6" fill="#021b19" opacity=".34"/>
+                                <path d="M-19 0v4.4a19 7.2 0 0 0 38 0V0Z" fill="url(#coin-edge)" stroke="#854d0e" stroke-width=".7"/>
+                                <path d="M-17 2.4a17 6.3 0 0 0 34 0" fill="none" stroke="#78350f" stroke-width="1.1" stroke-dasharray="1.4 2.1" opacity=".52"/>
+                                <ellipse rx="19" ry="7.2" fill="url(#coin-face)" stroke="#fef9c3" stroke-width=".9"/>
+                                <ellipse rx="15" ry="5.3" fill="none" stroke="#b45309" stroke-width=".75" opacity=".55"/>
+                                <ellipse rx="13.8" ry="4.7" fill="none" stroke="#fef9c3" stroke-width=".55" opacity=".65"/>
+                                <path d="M-11 -3.3a15 5 0 0 1 18 -1.2" fill="none" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round" opacity=".72"/>
+                                <path d="M0 -3.1c2.1 0 3.6 .9 3.6 2s-1.5 1.8-3.6 2.1c-2.1 .3-3.6 .9-3.6 2s1.5 1.9 3.6 1.9M0 -4.1v8.2" fill="none" stroke="#92400e" stroke-width="1.25" stroke-linecap="round" opacity=".55"/>
+                                <path d="M-.4 -3.3c2.1 0 3.6 .9 3.6 2s-1.5 1.8-3.6 2.1c-2.1 .3-3.6 .9-3.6 2s1.5 1.9 3.6 1.9M-.4 -4.3v8.2" fill="none" stroke="#fffbeb" stroke-width="1.1" stroke-linecap="round" opacity=".88"/>
+                            </g>
+                            <g id="coin-mint-zero">
+                                <ellipse cx="0" cy="6.2" rx="20" ry="7.8" fill="#022c22" opacity=".4"/>
+                                <path d="M-19.5 0v4.6a19.5 7.4 0 0 0 39 0V0Z" fill="#047857" stroke="#065f46" stroke-width=".7"/>
+                                <ellipse rx="19.5" ry="7.4" fill="url(#coin-mint-face)" stroke="#d1fae5" stroke-width="1"/>
+                                <ellipse rx="15" ry="5.2" fill="none" stroke="#065f46" stroke-width=".7" opacity=".4"/>
+                                <path d="M-5.5 0.2l3.8 2.4L6.2 -2.2" fill="none" stroke="#ffffff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+                            </g>
+                            <path id="coin-star" d="M0-7Q1-1 6.5 0Q1 1 0 7Q-1 1-6.5 0Q-1-1 0-7" fill="#fffef2"/>
+                            <circle id="coin-mote" r="1.7" fill="#fde68a"/>
+                        </defs>
+                        <ellipse id="coin-aura" class="coin-aura" cx="80" cy="83" rx="70" ry="12" fill="url(#coin-glow)"/>
+                        <g id="coin-layers"></g>
+                    </svg>
+                </div>
+            </div>
+            <div class="card-meta-footer">
+                <span id="quote-summary"></span>
+                <div class="card-valid-thru" id="card-valid-thru-box" title="赠金到期日">
+                    <span class="card-valid-label">到期</span>
+                    <span class="card-valid-val" id="card-valid-thru">—</span>
+                </div>
+            </div>
+        </div>
+        <div class="receipt-printer-lip" aria-hidden="true"></div>
+        <div class="bank-receipt-drawer d-none" id="bank-receipt-drawer" aria-live="polite">
+            <div class="bank-receipt-paper" id="bank-receipt-paper">
+                <div class="receipt-top-head">
+                    <div class="receipt-bank-title">AZURE100 BANK · 扣款出票凭条</div>
+                    <div class="receipt-serial" id="receipt-serial-line">—</div>
+                </div>
+                <div class="receipt-binding-strip d-none" id="receipt-binding-strip"></div>
+                <div class="receipt-dashed"></div>
+                <div class="receipt-items" id="receipt-items"></div>
+                <div class="receipt-retention-note d-none" id="receipt-retention-note"></div>
+                <div class="receipt-dashed"></div>
+                <div class="receipt-actions">
+                    <a class="btn btn-sm btn-outline-dark" id="receipt-vms-link" href="#">实例列表</a>
+                    <a class="btn btn-sm btn-outline-secondary" id="receipt-logs-link" href="#">操作日志</a>
+                    <button class="btn btn-sm btn-outline-success" type="button" id="receipt-reprint-btn" title="带打字机逐行动画与音效重打一次本单">重打小票</button>
+                    <button class="btn btn-sm btn-link text-secondary text-decoration-none ms-auto" type="button" id="receipt-close-btn">收起凭条</button>
+                </div>
+            </div>
+        </div>
+        <div class="quote-body">
+            <div class="ledger-list">
+                <div class="ledger-item">
+                    <div class="ledger-row-top">
+                        <div class="ledger-left">
+                            <span class="ledger-icon ledger-icon-compute"><i class="bi bi-cpu" aria-hidden="true"></i></span>
+                            <div>
+                                <div class="ledger-title">虚拟机计算</div>
+                                <div class="ledger-sub" id="ledger-sub-compute">等待核对免费池</div>
+                            </div>
+                        </div>
+                        <span class="ledger-val-wrap">
+                            <span class="ledger-val" id="quote-compute">—</span>
+                            <span class="exempt-check" id="check-compute" title="已获豁免" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span>
+                        </span>
+                    </div>
+                    <div class="ledger-bar"><div class="ledger-bar-fill bar-emerald" id="ledger-bar-compute"></div></div>
+                </div>
+
+                <div class="ledger-item">
+                    <div class="ledger-row-top">
+                        <div class="ledger-left">
+                            <span class="ledger-icon ledger-icon-disk"><i class="bi bi-hdd" aria-hidden="true"></i></span>
+                            <div>
+                                <div class="ledger-title">系统盘</div>
+                                <div class="ledger-sub" id="ledger-sub-disk">学生送 2×64G P6</div>
+                            </div>
+                        </div>
+                        <span class="ledger-val-wrap">
+                            <span class="ledger-val" id="quote-disk">—</span>
+                            <span class="exempt-check" id="check-disk" title="已获豁免" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span>
+                        </span>
+                    </div>
+                    <div class="ledger-bar"><div class="ledger-bar-fill bar-amber" id="ledger-bar-disk"></div></div>
+                </div>
+
+                <div class="ledger-item">
+                    <div class="ledger-row-top">
+                        <div class="ledger-left">
+                            <span class="ledger-icon ledger-icon-ip"><i class="bi bi-globe2" aria-hidden="true"></i></span>
+                            <div>
+                                <div class="ledger-title">静态公网 IPv4</div>
+                                <div class="ledger-sub" id="ledger-sub-ip">Standard IP 按保留计费</div>
+                            </div>
+                        </div>
+                        <span class="ledger-val-wrap">
+                            <span class="ledger-val" id="quote-ip">—</span>
+                            <span class="exempt-check" id="check-ip" title="已获豁免" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span>
+                        </span>
+                    </div>
+                    <div class="ledger-bar"><div class="ledger-bar-fill bar-sky" id="ledger-bar-ip"></div></div>
+                </div>
+
+                <div class="ledger-item">
+                    <div class="ledger-row-top">
+                        <div class="ledger-left">
+                            <span class="ledger-icon ledger-icon-existing"><i class="bi bi-layers" aria-hidden="true"></i></span>
+                            <div>
+                                <div class="ledger-title">现有月费与预留</div>
+                                <div class="ledger-sub" id="ledger-sub-existing">已同步存量基准</div>
+                            </div>
+                        </div>
+                        <span class="ledger-val" id="quote-existing">—</span>
+                    </div>
+                    <div class="ledger-bar"><div class="ledger-bar-fill bar-indigo" id="ledger-bar-existing"></div></div>
+                </div>
+
+                <div class="ledger-item ledger-item-total">
+                    <div class="ledger-row-top">
+                        <div class="ledger-left">
+                            <span class="ledger-icon ledger-icon-after"><i class="bi bi-shield-check" aria-hidden="true"></i></span>
+                            <div>
+                                <div class="ledger-title">部署后订阅月费</div>
+                                <div class="ledger-sub" id="ledger-sub-after">周期预算消耗占比</div>
+                            </div>
+                        </div>
+                        <span class="ledger-val" id="quote-after">—</span>
+                    </div>
+                    <div class="ledger-bar"><div class="ledger-bar-fill bar-emerald" id="ledger-bar-after"></div></div>
+                </div>
+            </div>
+
+            <details class="quote-method">
+                <summary>单价与试算依据</summary>
+                <div class="quote-audit-list d-none" id="quote-audit-list"></div>
+                <p class="quote-note">按每月 730 小时估算，使用方案中的免费额度、磁盘和 IPv4 单价。实际用量、流量及许可费以微软账单为准。</p>
+            </details>
+            <p id="core-budget-guard" class="small rounded-3 px-2 py-2 mb-2 d-none" role="status"></p>
+            <p id="create-vm-preview-text" role="status">正在读取资源与单价…</p>
+            <input type="hidden" name="quote_monthly" id="quote-monthly-hidden" value="">
+            <input type="hidden" name="balance_after" id="balance-after-hidden" value="">
+            <button class="btn btn-primary w-100" type="submit"><i class="bi bi-rocket-takeoff me-2"></i>提交开机任务</button>
+            <div class="recent-receipts-panel mt-2 {{ '' if recent_receipts else 'd-none' }}" id="recent-receipts-panel">
+                <div class="recent-receipts-head">
+                    <span><i class="bi bi-receipt-cutoff me-1" aria-hidden="true"></i>本订阅近期打印单</span>
+                    <span class="recent-receipts-hint">请妥善保存，将在七天后自动删除</span>
+                </div>
+                <div class="recent-receipts-list" id="recent-receipts-list"></div>
+            </div>
+        </div>
+    </aside>
+</form>
+<script id="recent-receipts-json" type="application/json">{{ (recent_receipts or [])|tojson }}</script>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<link rel="stylesheet" href="{{ url_for('static', filename='deploy.css') }}">
+<script src="{{ url_for('static', filename='coin_sound.js') }}"></script>
+<script src="{{ url_for('static', filename='deploy.js') }}"></script>
+{% endblock %}

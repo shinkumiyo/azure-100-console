@@ -1,0 +1,36 @@
+<div class="cost-unavailable-state">
+    <span class="cost-unavailable-icon" aria-hidden="true"><i class="bi bi-info-circle"></i></span>
+    <h2>学生订阅暂不支持费用 API</h2>
+    <p>Azure 已关闭当前订阅报价的 Cost Management 数据接口。这不是账号凭据或权限错误，平台无法通过服务主体读取本月费用和剩余额度。</p>
+    <p>请前往 Microsoft Azure Sponsorships 查看准确余额、到期时间和服务用量，或使用下方成本规划联动测算。</p>
+    <div class="d-flex flex-wrap justify-content-center gap-2">
+        <a class="btn btn-sm btn-primary" href="https://www.microsoftazuresponsorships.com/" target="_blank" rel="noopener noreferrer">
+            查看官方余额
+            <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+        </a>
+        {% if credential %}
+        <a class="btn btn-sm btn-light border" href="{{ url_for('cost_planner', credential_id=credential.id) }}">
+            <i class="bi bi-piggy-bank me-1" aria-hidden="true"></i>
+            前往成本规划中心
+        </a>
+        {% endif %}
+    </div>
+</div>
+
+{% if planner_analysis %}
+<div class="glass-subpanel p-3 mt-4">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+        <span class="fw-semibold small"><i class="bi bi-link-45deg text-primary me-1" aria-hidden="true"></i>成本规划联动估算（按已同步实例与订阅规则）</span>
+        <span class="badge {% if planner_analysis.verdict == 'danger' %}text-bg-danger{% elif planner_analysis.verdict == 'tight' %}text-bg-warning text-dark{% elif planner_analysis.verdict == 'safe' %}text-bg-success{% else %}text-bg-light border text-dark{% endif %}">
+            {{ planner_analysis.verdict_badge }}
+        </span>
+    </div>
+    <div class="row g-2 small">
+        <div class="col-md-3 col-6">{{ '已校准余额' if planner_analysis.balance_confirmed else '未核实的方案基准' }} <strong>${{ '%.2f'|format(planner_analysis.estimated_remaining) }}</strong></div>
+        <div class="col-md-3 col-6">资源月估 <strong>{% if planner_analysis.incomplete %}待同步{% else %}{{ '$%.2f'|format(planner_analysis.resource_monthly) }}/月{% endif %}</strong></div>
+        <div class="col-md-3 col-6">免费盘已用：<strong>{{ planner_analysis.free_disks_used }}/{{ planner_analysis.free_disks_limit }} 盘</strong></div>
+        <div class="col-md-3 col-6">免费期截止：<strong>{{ planner_analysis.free_until_effective or '未设置' }}</strong></div>
+    </div>
+    <div class="small text-body-secondary mt-2">{{ planner_analysis.headline }} · {{ planner_analysis.verdict_text }}</div>
+</div>
+{% endif %}
