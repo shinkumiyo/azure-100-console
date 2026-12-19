@@ -1,0 +1,17 @@
+name: Docker installation smoke test
+on:
+  push:
+    branches: [main, docker-validation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_docker_manager.py
+      - run: sudo env RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" python3 tests/smoke_docker.py
