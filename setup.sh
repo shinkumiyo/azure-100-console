@@ -4,7 +4,7 @@ set -eu
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 repo=shinkumiyo/azure-100-console
-rev=82ba704e29bf4b2a04e2cc60288973ce54807703
+rev=4a6786e216c42389df0631a4c5ceda773b06e498
 checksum=99b3c5cfd29eed660947d41d9029169a95a3efff7551af90e948dd34e0f37863
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -25,40 +25,62 @@ native() {
     bash "$dir/install.sh" 1 "$repo" "$rev"
 }
 
-container() {
-    name=azure-100-console
-    data=/var/lib/azure-100-console
-    image="az100-local:$rev"
-    [ ! -e "$data" ] && [ ! -L "$data" ] || fail "Existing data: $data. Refusing to overwrite."
-    if ! has docker && has apk && has rc-service; then
-        (umask 022; apk add --no-cache docker ca-certificates)
-        rc-update add docker default
-        rc-service docker start
+docker_packages() {
+    if has docker && has git && has curl && has python3; then return; fi
+    set -- ca-certificates git python3
+    has curl || set -- "$@" curl
+    if has apt-get; then
+        has docker || set -- "$@" docker.io
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "$@"
+    elif has apk; then
+        has docker || set -- "$@" docker
+        apk add --no-cache "$@"
+    elif has dnf; then
+        if ! has docker; then
+            if dnf -q list --available docker-ce >/dev/null 2>&1; then
+                set -- "$@" docker-ce docker-ce-cli containerd.io docker-buildx-plugin
+            else
+                set -- "$@" moby-engine
+            fi
+        fi
+        dnf install -y "$@"
+    elif has zypper; then
+        has docker || set -- "$@" docker
+        zypper --non-interactive install "$@"
+    elif has pacman; then
+        set -- ca-certificates git curl python
+        has docker || set -- "$@" docker
+        pacman -S --needed --noconfirm "$@"
+    else
+        fail 'Install Docker Engine, Git, curl and Python 3, then retry.'
     fi
-    has docker || fail 'Docker Engine is required on this host. Start a local Docker daemon, then retry.'
+}
+
+container() {
+    unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
     export DOCKER_HOST=unix:///var/run/docker.sock
-    unset DOCKER_CONTEXT
+    (umask 022; docker_packages)
+    has docker || fail 'Docker Engine is missing from the configured repositories.'
+    if ! docker info >/dev/null 2>&1; then
+        if [ -d /run/systemd/system ]; then
+            systemctl enable --now docker
+        elif has rc-service && has rc-update; then
+            rc-update add docker default
+            rc-service docker start
+        else
+            fail 'Start the local Docker daemon before installing.'
+        fi
+    fi
     docker info >/dev/null || fail 'Cannot reach local Docker Engine.'
-    if docker container inspect "$name" >/dev/null 2>&1; then fail 'Container already exists.'; fi
-    docker build -t "$image" "https://github.com/$repo.git#$rev"
-    docker run --rm --network host "$image" python -c 'import socket; socket.socket().bind(("127.0.0.1",7777))' || fail 'Port 7777 unavailable.'
-    entry=$(docker run --rm --network none "$image" python -c 'import secrets;print(secrets.token_urlsafe(32))')
-    [ "${#entry}" -eq 43 ] || fail 'Failed to create private URL.'
-    mkdir -m 700 "$data"
-    mkdir -m 700 "$data/state"
-    printf '%s\n' "AZURE_MANAGER_ENTRY=$entry" AZURE_MANAGER_REQUIRE_ENTRY=true AZURE_MANAGER_SECURE_COOKIE=false AZURE_MANAGER_TRUST_PROXY=false > "$data/panel.env"
-    docker run --rm --network none --log-driver none --env-file "$data/panel.env" \
-        -v "$data/state:/root/azure:Z" "$image" sh -c 'umask 077; exec flask --app app bootstrap-admin'
-    docker run -d --name "$name" --restart unless-stopped --network host \
-        --env-file "$data/panel.env" -v "$data/state:/root/azure:Z" "$image" \
-        gunicorn --bind 127.0.0.1:7777 --workers 1 --threads 6 --timeout 180 --graceful-timeout 150 --umask 0o077 app:app
-    tries=0
-    until docker exec "$name" python -c 'import http.client as h; c=h.HTTPConnection("127.0.0.1",7777,timeout=2); c.request("GET","/"); r=c.getresponse(); exit(0 if r.status==404 and r.getheader("X-Console-Entry")=="required" else 1)' 2>/dev/null; do
-        tries=$((tries+1))
-        [ "$tries" -lt 25 ] || fail "Check docker logs $name"
-        sleep 1
-    done
-    printf 'SSH: ssh -N -L 127.0.0.1:7777:127.0.0.1:7777 user@server\nhttp://127.0.0.1:7777/%s\n' "$entry"
+    python3 -Ic 'import sys;sys.exit(sys.version_info < (3,8))' || fail 'Docker host management requires Python 3.8 or later.'
+    checkout=$(mktemp -d /tmp/az100-docker.XXXXXXXX)
+    trap 'case "$checkout" in /tmp/az100-docker.????????) rm -rf -- "$checkout";; esac' EXIT
+    git init -q "$checkout"
+    git -C "$checkout" fetch --depth 1 "https://github.com/$repo.git" "$rev"
+    [ "$(git -C "$checkout" rev-parse FETCH_HEAD)" = "$rev" ] || fail 'Commit verification failed.'
+    git -C "$checkout" checkout -q --detach FETCH_HEAD
+    python3 -I "$checkout/deploy/docker_manager.py" install "$rev"
 }
 
 main() {
@@ -67,7 +89,8 @@ main() {
         [ -f "$0" ] && has sudo || fail 'Run as root or use sudo sh setup.sh.'
         exec sudo sh "$0" "$@"
     fi
-    [ ! -e /etc/azure-manager.env ] && [ ! -e /var/lib/azure-100-console ] || fail 'Existing installation detected. Refusing to overwrite.'
+    [ ! -e /etc/azure-manager.env ] || fail 'Existing installation detected. Refusing to overwrite.'
+    if [ -e /var/lib/azure-100-console ] && [ "${1:-auto}" != docker ]; then fail 'Existing Docker data. Use az or sh setup.sh docker.'; fi
     umask 077
     case "${1:-auto}" in
         auto)

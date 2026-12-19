@@ -6,6 +6,18 @@ on:
 permissions:
   contents: read
 jobs:
+  clean-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Docker packages inside clean Debian without the host socket
+        run: |
+          sed '/^# Keep interactive/,$d' setup.sh > "$RUNNER_TEMP/packages.sh"
+          docker run --rm -v "$RUNNER_TEMP/packages.sh:/packages.sh:ro" debian:bookworm-slim \
+            sh -ec '. /packages.sh; docker_packages; docker --version; dockerd --version; git --version; python3 -V'
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 15
