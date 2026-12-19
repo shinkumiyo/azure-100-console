@@ -8,30 +8,36 @@
 
 在服务器的 SSH 终端执行下面**任意一条**命令。使用 root 或有 sudo 权限的账号。安装器会自动安装依赖，无需手动配置运行环境。
 
-**curl**
+### 默认安装 · curl
 
 ```bash
 curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh
 ```
 
-**wget**
+**或使用 wget**
 
 ```bash
 wget -O az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh
 ```
 
-| 服务器环境 | 安装方式 |
-| --- | --- |
-| 运行 systemd，使用 APT、DNF、Zypper 或 Pacman | 原生服务，自动安装系统依赖和独立运行环境，提供 `az` 管理菜单 |
-| Alpine Linux + OpenRC | 容器部署。缺少 Docker 时，脚本会安装 Docker 并设置开机启动 |
-| 其他 Linux | 使用已运行的本机 Docker Engine。也可执行 `sh az100-setup.sh docker` 指定容器部署 |
+默认在使用 systemd 和 APT、DNF、Zypper 或 Pacman 的主机上安装原生服务。其他环境自动尝试 Docker 部署。
 
-安装器会下载并校验固定版本的原生安装脚本。可先[查看安装代码](setup.sh)。端口 **7777 只供本机访问**，无需在防火墙或 Azure 安全组开放。
+### Docker 安装
+
+想直接使用 Docker，请只运行下面这条命令。原生版和容器版共用端口与管理菜单，同一台主机选一种即可。
+
+```bash
+curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh docker
+```
+
+缺少 Docker 时，脚本会通过已配置的系统软件源尝试安装并启动引擎。已有可用的本机 Docker 会直接复用。面板与 Caddy 分别运行，提供相同的 `az` 菜单。[wget 命令、旧版迁移和容器管理](deploy/containers.md)
+
+可先[查看安装代码](setup.sh)。端口 **7777 只供本机访问**，无需在防火墙或 Azure 安全组开放。
 
 ### 首次登录
 
-1. **配置域名。** 原生安装时输入已解析到服务器的域名，Caddy 会申请证书。请确保 TCP 80 和 443 可用。没有域名可按回车跳过。
-2. **保存完整入口。** 终端会打印随机用户名、临时密码和带随机路径的地址。使用 HTTPS 时直接打开完整地址。使用容器或暂时没有域名时，先在个人电脑上运行终端提示的 SSH 隧道命令。
+1. **配置域名。** 安装时输入已解析到服务器的域名，Caddy 会申请证书。请确保 TCP 80 和 443 可用。没有域名可按回车跳过。
+2. **保存完整入口。** 终端会打印随机用户名、临时密码和带随机路径的地址。使用 HTTPS 时直接打开完整地址。暂时没有域名时，先在个人电脑上运行终端提示的 SSH 隧道命令。
 3. **更换凭据。** 首次登录必须同时更改用户名和密码。启用固定 HTTPS 域名后，建议在「账号安全」绑定 Passkey 或验证器。右上角可切换语言。
 
 ## 使用指南
@@ -63,7 +69,7 @@ wget -O az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-co
 
 ## 日常维护
 
-原生部署后重新登录 SSH，输入 `az`。当前终端可直接执行 `sudo /usr/local/sbin/az100`。带参数的 `az login` 等命令仍交给 Azure CLI。
+安装完成后重新登录 SSH，输入 `az`。当前终端可直接执行 `sudo /usr/local/sbin/az100`。带参数的 `az login` 等命令仍交给 Azure CLI。
 
 | 选项 | 操作 | 选项 | 操作 |
 | --- | --- | --- | --- |
@@ -72,17 +78,17 @@ wget -O az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-co
 | 3 | 查看安全入口 | 7 | 重启面板 |
 | 4 | 重置管理员密码和验证方式 | 8 | 完整卸载 |
 
-**升级前**等待后台任务结束，并下载一份加密备份。菜单 2 的仓库填 `shinkumiyo/azure-100-console`，提交号使用[提交记录](https://github.com/shinkumiyo/azure-100-console/commits/main/)中的完整 40 位 SHA。容器版请看[容器管理](deploy/containers.md)。
+**升级前**等待后台任务结束，并下载一份加密备份。选 2 升级。原生版提示输入仓库时填 `shinkumiyo/azure-100-console`。两种部署都使用[提交记录](https://github.com/shinkumiyo/azure-100-console/commits/main/)中的完整 40 位 SHA。容器版请看[容器管理](deploy/containers.md)。
 
 ## 常见问题
 
 **打开域名为什么是 404？**
 
-根路径默认隐藏登录页。原生部署在服务器输入 `az` 选 3，找回完整地址。不要把安全入口或登录截图发到公开 Issue。
+根路径默认隐藏登录页。在服务器输入 `az` 选 3，找回完整地址。不要把安全入口或登录截图发到公开 Issue。
 
 **密码忘了，或者 IP 被锁了？**
 
-原生部署选 4 重置管理员凭据，选 6 解锁 IP。同一 IP 在 5 分钟内失败 5 次会锁定 999 分钟。
+选 4 重置管理员凭据，选 6 解锁 IP。同一 IP 在 5 分钟内失败 5 次会锁定 999 分钟。
 
 **换服务器能带走什么？**
 

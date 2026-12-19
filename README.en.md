@@ -8,30 +8,36 @@ A self-hosted dashboard for Azure subscriptions. Manage VMs, public IPs and disk
 
 Connect to your server over SSH as root or a user with sudo access. Run **one** command. The installer handles system packages and application dependencies.
 
-**curl**
+### Default installation · curl
 
 ```bash
 curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh
 ```
 
-**wget**
+**Or use wget**
 
 ```bash
 wget -O az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh
 ```
 
-| Host | Installation |
-| --- | --- |
-| systemd with APT, DNF, Zypper or Pacman | Native service, isolated runtime and the `az` management menu |
-| Alpine Linux with OpenRC | Container deployment. If Docker is missing, the installer installs it and enables it at boot |
-| Other Linux hosts | Uses a running local Docker Engine. To force container mode, run `sh az100-setup.sh docker` |
+Hosts running systemd with APT, DNF, Zypper or Pacman default to a native service. Other hosts default to Docker.
+
+### Docker installation
+
+To use Docker explicitly, run only the command below. Choose one deployment per host because both share the management menu and port.
+
+```bash
+curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh docker
+```
+
+The installer reuses a running local Docker Engine. If it is missing, the script attempts to install and start it using your configured repositories. The dashboard and Caddy run in separate containers with the same `az` menu as native installs. See [wget, migration and container operations](deploy/containers.md).
 
 The [bootstrap script](setup.sh) verifies the native installer against a pinned checksum. Keep port **7777** private. You do not need an inbound firewall rule for it.
 
 ### First sign-in
 
-1. **Set up HTTPS.** For a native install, point a domain at the server and make TCP ports 80 and 443 available. Enter the domain when prompted so Caddy can obtain a certificate. Press Enter to skip.
-2. **Save the private URL.** The installer prints a random username, a temporary password and a URL with a private path. Open the complete HTTPS URL. For containers or installations without a domain, run the suggested SSH tunnel command on your own computer first.
+1. **Set up HTTPS.** Point a domain at the server and make TCP ports 80 and 443 available. Enter the domain when prompted so Caddy can obtain a certificate. Press Enter to skip.
+2. **Save the private URL.** The installer prints a random username, a temporary password and a URL with a private path. Open the complete HTTPS URL. For installations without a domain, run the suggested SSH tunnel command on your own computer first.
 3. **Change both credentials.** First sign-in requires a new username and password. After configuring a fixed HTTPS domain, add a passkey or an authenticator in account security. Switch languages in the top right.
 
 ## Using the console
@@ -63,7 +69,7 @@ Both screenshots use fictional data. Reserving a budget for a second VM or AI AP
 
 ## Maintenance
 
-For a native install, reconnect over SSH and type `az`, or run `sudo /usr/local/sbin/az100` in the current session. Commands with arguments such as `az login` still go to Azure CLI.
+Reconnect over SSH and type `az`, or run `sudo /usr/local/sbin/az100` in the current session. Commands with arguments such as `az login` still go to Azure CLI.
 
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
@@ -72,13 +78,13 @@ For a native install, reconnect over SSH and type `az`, or run `sudo /usr/local/
 | 3 | Show private URL | 7 | Restart |
 | 4 | Reset admin password and factors | 8 | Uninstall and remove local data |
 
-Before upgrading, wait for pending tasks and download an encrypted backup. For option 2, enter `shinkumiyo/azure-100-console` and the full 40-character SHA from the [commit history](https://github.com/shinkumiyo/azure-100-console/commits/main/). For Docker, see [container operations](deploy/containers.md).
+Before upgrading, wait for pending tasks and download an encrypted backup. Choose option 2. If prompted for the repository, enter `shinkumiyo/azure-100-console` then supply the full 40-character SHA from the [commit history](https://github.com/shinkumiyo/azure-100-console/commits/main/). For Docker, see [container operations](deploy/containers.md).
 
 ## FAQ
 
 **Why does the domain return 404?**
 
-The root path intentionally hides the login page. On a native install, use option 3 to retrieve the full URL. Never post the private path or sign-in screenshots in public issues.
+The root path intentionally hides the login page. Use option 3 to retrieve the full URL. Never post the private path or sign-in screenshots in public issues.
 
 **Forgot your password or locked out?**
 
