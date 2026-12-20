@@ -353,7 +353,12 @@ document.addEventListener("DOMContentLoaded", function () {
             window.history.replaceState({}, "", currentUrl.toString());
         }
 
+        var statusFailures = 0;
         function waitForVmOperation() {
+            if (document.hidden) {
+                window.setTimeout(waitForVmOperation, 15000);
+                return;
+            }
             var operationUrl = vmTableBody.dataset.vmOperationUrl;
             if (!operationUrl) {
                 return;
@@ -371,13 +376,14 @@ document.addEventListener("DOMContentLoaded", function () {
                     return null;
                 }
                 if (!response.ok) {
-                    throw new Error("更换 IP 任务状态读取失败");
+                    throw new Error("任务状态读取失败");
                 }
                 return readPanelJson(response);
             }).then(function (payload) {
                 if (!payload) {
                     return;
                 }
+                statusFailures = 0;
                 if (!payload.finished) {
                     window.setTimeout(waitForVmOperation, 8000);
                     return;
@@ -388,11 +394,12 @@ document.addEventListener("DOMContentLoaded", function () {
                         if (!listPayload) {
                             return null;
                         }
-                        showAppToast("更换 IP 完成，VM 列表已刷新");
+                        showAppToast("任务完成，VM 列表已刷新");
                     });
-                }
+                } else showAppToast("任务未完成，请查看任务日志");
             }).catch(function () {
-                window.setTimeout(waitForVmOperation, 15000);
+                if (++statusFailures < 4) window.setTimeout(waitForVmOperation, 15000);
+                else showAppToast("任务状态读取失败");
             });
         }
 

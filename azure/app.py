@@ -3321,15 +3321,14 @@ def vm_list(credential_id):
     credential_record = Credential.query.get_or_404(credential_id)
     operation_status_url = None
     operation_id = request.args.get("operation_id", "").strip()
-    if operation_id.isdigit():
+    if re.fullmatch(r"[0-9]{1,18}", operation_id):
         operation_log = OperationLog.query.filter_by(
             id=int(operation_id),
             credential_id=credential_id,
-            action="更换 IP",
         ).first()
-        if operation_log is not None:
+        if operation_log and operation_log.action in ("更换 IP", "启动 VM", "停止 VM"):
             operation_status_url = url_for(
-                "vm_operation_status",
+                "vm_operation_status" if operation_log.action == "更换 IP" else "task_status",
                 credential_id=credential_id,
                 operation_id=operation_log.id,
             )
@@ -3368,13 +3367,20 @@ def vm_list_data(credential_id):
     )
 
 
-@app.route("/account/<int:credential_id>/vm/change-ip/<int:operation_id>/status")
 @app.route("/account/<int:credential_id>/operations/<int:operation_id>/status")
+@login_required
+def task_status(credential_id, operation_id):
+    job = OperationLog.query.filter_by(id=operation_id, credential_id=credential_id).first_or_404()
+    return jsonify(status=job.status, finished=job.status not in ACTIVE_TASK_STATUSES)
+
+
+@app.route("/account/<int:credential_id>/vm/change-ip/<int:operation_id>/status")
 @login_required
 def vm_operation_status(credential_id, operation_id):
     operation_log = OperationLog.query.filter_by(
         id=operation_id,
         credential_id=credential_id,
+        action="更换 IP",
     ).first_or_404()
     return jsonify(
         status=operation_log.status,
@@ -3585,17 +3591,25 @@ def cost_overview_data(credential_id):
     )
 
 
+def after_vm_action(credential_id, operation_id):
+    target = safe_next_url(url_for("vm_list", credential_id=credential_id, operation_id=operation_id))
+    if target == "/fleet":
+        session["fleet_operation"] = operation_id
+        target += f"#fleet-sub-{credential_id}"
+    return redirect(target)
+
+
 @app.route("/account/<int:credential_id>/vm/start", methods=["POST"])
 @login_required
 def start_vm(credential_id):
     credential_record = Credential.query.get_or_404(credential_id)
     resource_group, vm_name = validate_vm_target(request.form)
-    queue_operation(
+    operation_id = queue_operation(
         credential_record, "启动 VM", "{}/{}".format(resource_group, vm_name), function.start_vm,
         (resource_group, vm_name),
     )
     flash("启动任务已提交")
-    return redirect(safe_next_url(url_for("vm_list", credential_id=credential_id)))
+    return after_vm_action(credential_id, operation_id)
 
 
 @app.route("/account/<int:credential_id>/vm/stop", methods=["POST"])
@@ -3603,12 +3617,12 @@ def start_vm(credential_id):
 def stop_vm(credential_id):
     credential_record = Credential.query.get_or_404(credential_id)
     resource_group, vm_name = validate_vm_target(request.form)
-    queue_operation(
+    operation_id = queue_operation(
         credential_record, "停止 VM", "{}/{}".format(resource_group, vm_name), function.stop_vm,
         (resource_group, vm_name),
     )
     flash("停止任务已提交")
-    return redirect(safe_next_url(url_for("vm_list", credential_id=credential_id)))
+    return after_vm_action(credential_id, operation_id)
 
 
 @app.route("/account/<int:credential_id>/vm/change-ip", methods=["POST"])
@@ -3621,11 +3635,7 @@ def changeip_vm(credential_id):
         (resource_group, vm_name),
     )
     flash("更换 IP 任务已提交")
-    return redirect(safe_next_url(url_for(
-        "vm_list",
-        credential_id=credential_id,
-        operation_id=operation_id,
-    )))
+    return after_vm_action(credential_id, operation_id)
 
 
 @app.route("/account/<int:credential_id>/vm/nsg", methods=["POST"])
@@ -3780,7 +3790,8 @@ def fleet_overview():
     plans = {p.credential_id: plan_to_dict(p) for p in SubscriptionPlan.query.all()}
     recent = OperationLog.query.order_by(OperationLog.id.desc()).limit(5).all()
     bills, impacts = fleet_cached_summaries(credentials)
-    return render_template("fleet.html", credentials=credentials, plans=plans, recent=recent, bills=bills, impacts=impacts)
+    return render_template("fleet.html", credentials=credentials, plans=plans, recent=recent,
+                           bills=bills, impacts=impacts, submitted=session.pop("fleet_operation", None))
 
 
 @app.route("/account/<int:credential_id>/inventory")

@@ -1755,6 +1755,24 @@ class AppTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 404)
 
+        url = f"/account/{credential.id}/operations/{operation_log.id}/status"
+        self.assertEqual(self.client.get(url).get_json(), {"finished": True, "status": "成功"})
+        other = f"/account/{credential.id + 1}/operations/{operation_log.id}/status"
+        self.assertEqual(self.client.get(other).status_code, 404)
+
+    def test_power_actions_track_the_submitted_job(self):
+        self.login()
+        credential = self.add_credential()
+        form = dict(csrf_token=self.csrf_token(), resource_group="lab", vm_name="demo")
+        with patch.object(app_module, "queue_operation", return_value=42):
+            for action in ("start", "stop"):
+                result = self.client.post(f"/account/{credential.id}/vm/{action}", data=form)
+                self.assertTrue(result.location.endswith("/vms?operation_id=42"))
+        conflict = self.client.post("/vm/create?credential_id=2", data=dict(form, credential_id="1"))
+        self.assertEqual(conflict.status_code, 400)
+        stale = self.client.post("/vm/create", data=dict(form, credential_id=credential.id, expected_subscription="old"))
+        self.assertEqual(stale.status_code, 409)
+
     def test_group_delete_names_actual_target(self):
         self.login()
         credential = self.add_credential()

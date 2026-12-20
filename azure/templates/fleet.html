@@ -78,8 +78,8 @@
     <summary class="fw-semibold" id="fleet-recent-summary">最近任务 · {{ recent[0].action }} · {{ recent[0].status }}</summary>
     {% for job in recent %}
     <div class="d-flex flex-wrap gap-3 mt-2 small"
-         {% if job.credential_id and job.status in ('排队中', '执行中') %}
-         data-action="{{ job.action }}" data-active-op="{{ url_for('vm_operation_status', credential_id=job.credential_id, operation_id=job.id) }}"
+         {% if job.credential_id and (job.status in ('排队中', '执行中') or job.id == submitted) %}
+         data-action="{{ job.action }}" data-active-op="{{ url_for('task_status', credential_id=job.credential_id, operation_id=job.id) }}"
          data-op-cred="{{ job.credential_id }}"
          {% endif %}>
         <span>{{ job.created_at|local_datetime }}</span><strong>{{ job.account }}</strong>
