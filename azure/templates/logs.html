@@ -100,21 +100,6 @@
                             打印单
                         </a>
                         {% endif %}
-                        {% if log.status == '失败' and log.action == '创建 VM' and log.credential_id and log.target and (log.credential_id in cred_subscriptions) and ('已自动清理' not in (log.detail or '')) %}
-                        <form method="post" action="{{ url_for('delete_vm', credential_id=log.credential_id) }}" class="m-0">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <input type="hidden" name="expected_subscription" value="{{ cred_subscriptions[log.credential_id] }}">
-                            <input type="hidden" name="resource_group" value="{{ log.target }}">
-                            <input type="hidden" name="vm_name" value="{{ log.target }}">
-                            <input type="hidden" name="next" value="{{ request.full_path if request.query_string else request.path }}">
-                            <button class="btn btn-sm btn-outline-danger text-nowrap" type="button"
-                                    data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
-                                    data-confirm-title="删除残留资源组"
-                                    data-confirm-body="确定永久删除创建失败后保留的资源组「{{ log.target }}」及其中的公网 IP / 网卡 / 磁盘吗？">
-                                删资源组
-                            </button>
-                        </form>
-                        {% endif %}
                     </div>
                 </td>
             </tr>

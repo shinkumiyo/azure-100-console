@@ -291,7 +291,9 @@ document.addEventListener("DOMContentLoaded", function () {
                 || otherCardsEl.querySelector(".sku-card");
             if (target) {
                 selectSkuCard(target);
-            } else if (otherSizeEl.value) {
+            } else {
+                sizeHiddenEl.value = "";
+                if (!otherSizeEl.value) return updatePreview();
                 selectedByMode.other = otherSizeEl.value;
                 sizeHiddenEl.value = otherSizeEl.value;
                 const opt = otherSizeEl.options[otherSizeEl.selectedIndex];
@@ -610,6 +612,7 @@ document.addEventListener("DOMContentLoaded", function () {
         ++regionVersion;
         clearTimeout(timer);
         ++quoteVersion;
+        activeQuote = null;
         field("total").textContent = "—";
         previewEl.textContent = "等待区域预检…";
         form.querySelector('button[type="submit"]').disabled = true;
@@ -652,6 +655,8 @@ document.addEventListener("DOMContentLoaded", function () {
             if (data.cached === false) {
                 statusEl.textContent = "本区暂无有效快照，请点击上方「同步本区机型与报价」读取机型、配额与价格。";
                 quotasEl.replaceChildren();
+                previewEl.textContent = statusEl.textContent;
+                offerRetry("同步本区机型与报价", () => checkBtn.click());
                 if (regionProgressEl) regionProgressEl.classList.add("d-none");
                 return;
             }
@@ -760,7 +765,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 const currentRem = currentCard ? Number(currentCard.dataset.remHours || 750) : 0;
                 const fullPoolCard = Array.from(freeCardsEl.querySelectorAll('.sku-card:not(.is-unavailable)'))
                     .find(c => Number(c.dataset.remHours || 750) >= 730 * Number(countEl.value || 1));
-                const selectedCard = (currentCard && currentRem >= 730 * Number(countEl.value || 1) ? currentCard : null)
+                const selectedCard = (currentCard && (userPickedSku || currentRem >= 730 * Number(countEl.value || 1)) ? currentCard : null)
                     || fullPoolCard
                     || currentCard
                     || freeCardsEl.querySelector('.sku-card:not(.is-unavailable)')
@@ -785,9 +790,7 @@ document.addEventListener("DOMContentLoaded", function () {
                     sizeHiddenEl.value = otherSizeEl.value || "";
                 }
             }
-            const submitBtn = form.querySelector('button[type="submit"]');
             const hasAvailInRegion = availCurated.length > 0 || cachedSpotList.length > 0 || allOtherAvail.length > 0;
-            if (submitBtn) submitBtn.disabled = !hasAvailInRegion;
             statusEl.textContent = hasAvailInRegion
                 ? ((forceRefresh ? "已同步 " : "本地快照 · ") + locEl.value + " 可用机型与配额")
                 : (locEl.value + " 无任何可用机型/配额，请切换上方其他区域");
@@ -806,6 +809,23 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     let quoteVersion = 0;
+    let activeQuote = null;
+    let submitting = false;
+    const quoteKey = () => JSON.stringify([locEl.value, sizeHiddenEl.value, countEl.value,
+        diskEl.value, diskTypeEl.value, ipEl.checked, spotEl.checked]);
+    function acceptQuote(key, total, balance, incomplete) {
+        if (key !== quoteKey() || checkedRegion !== locEl.value || !sizeHiddenEl.value) return;
+        activeQuote = {key, total, balance, incomplete};
+        form.querySelector('button[type="submit"]').disabled = submitting || updateCoreQuotaGuard();
+    }
+    function offerRetry(label, retry) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn btn-outline-primary btn-sm ms-2";
+        button.textContent = label;
+        button.addEventListener("click", retry, {once: true});
+        previewEl.append(button);
+    }
     let timer;
     let exemptCheckTimer = null;
     const animState = {};
@@ -942,6 +962,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function updatePreview() {
         const version = ++quoteVersion;
+        activeQuote = null;
+        form.querySelector('button[type="submit"]').disabled = true;
         clearTimeout(timer);
         resetExemptChecks();
         updateWarningsAndBadges();
@@ -952,8 +974,7 @@ document.addEventListener("DOMContentLoaded", function () {
             return;
         }
         field("summary").textContent = [locEl.value, sizeHiddenEl.value.replace("Standard_", ""), countEl.value + " 台"].join(" · ");
-        const quotaBlocked = updateCoreQuotaGuard();
-        form.querySelector('button[type="submit"]').disabled = !sizeHiddenEl.value || quotaBlocked;
+        updateCoreQuotaGuard();
         if (!sizeHiddenEl.value) {
             clearQuote();
             previewEl.textContent = "请选择可用机型。";
@@ -965,6 +986,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     async function fetchQuote(version) {
+        const key = quoteKey();
 
         try {
             const res = await fetch(form.dataset.simulateUrl, {
@@ -1067,6 +1089,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 field("after").textContent = "待补算力单价";
                 previewEl.textContent = "未取得此机型的该区零售单价，建议改选带有具体月费的机型（如 B2ts_v2 / B2ats_v2）。";
                 renderCoinStacks(0);
+                acceptQuote(key, "待报价", "待核对", true);
                 return;
             }
             const remaining = Object.entries(b.hours_by_sku).map(([name, used]) => {
@@ -1279,6 +1302,8 @@ document.addEventListener("DOMContentLoaded", function () {
                 vaultMeterRemainEl.style.width = vaultMeterDeductEl.style.width = "0%";
             }
             previewEl.classList.toggle("quote-danger", p.monthly_burn > p.estimated_remaining || p.verdict === "danger");
+            const incomplete = !didInitialInventorySync || Boolean(p.unpriced_skus?.length);
+            acceptQuote(key, money(deltaTotal), incomplete ? "待核对" : money(balAfterOneMonth), incomplete);
             const chimeSig = [sizeHiddenEl.value, countEl.value, diskEl.value, diskTypeEl.value, ipEl.checked, spotEl.checked, p.monthly_burn.toFixed(2)].join("|");
             if (chimeSig !== lastChimeSig) {
                 lastChimeSig = chimeSig;
@@ -1288,6 +1313,7 @@ document.addEventListener("DOMContentLoaded", function () {
             if (version === quoteVersion) {
                 clearQuote();
                 previewEl.textContent = "估算失败 · " + error.message;
+                offerRetry("重试", updatePreview);
             }
         }
     }
@@ -1540,8 +1566,8 @@ document.addEventListener("DOMContentLoaded", function () {
                 const data = await readPanelJson(res);
                 if (!res.ok) throw new Error(data.error || "同步失败");
                 const acc = (data.accounts || []).find(item => String(item.credential_id) === form.dataset.credentialId);
-                if (!acc || !acc.analysis) throw new Error("未获取到当前订阅的资源清单，请刷新页面。");
-                if (acc && acc.error) throw new Error(acc.error);
+                if (acc?.error) throw new Error(acc.error);
+                if (!acc?.analysis) throw new Error("未获取到当前订阅的资源清单，请刷新页面。");
                 if (acc && acc.analysis) {
                     const a = acc.analysis;
                     const liveVms = (a.vm_breakdown || []).filter(v => !v.simulated).map(v => ({
@@ -1571,7 +1597,6 @@ document.addEventListener("DOMContentLoaded", function () {
                 if (existingVmsSyncStatusEl) existingVmsSyncStatusEl.textContent = acc.analysis.incomplete ? "资源同步不完整，请核实占用" : "已同步最新现存实例";
                 vmProg.finish(acc.analysis.incomplete ? "部分资源读取受限" : "已完成现存实例与免费池核对", 1400);
                 didInitialInventorySync = !acc.analysis.incomplete;
-                userPickedSku = false;
                 runRegionCheck(false);
             } catch (err) {
                 if (existingVmsSyncStatusEl) existingVmsSyncStatusEl.textContent = err.message || "同步受限，请稍后再试";
@@ -2039,46 +2064,7 @@ document.addEventListener("DOMContentLoaded", function () {
                         updateBindingStrip("fail", "绑定核验：订阅「" + subNameText + "」部署未完成 · " + (sdata.auto_cleaned ? "已自动回收新建资源组与公网 IP" : "请核查下方清除残留按钮"));
                         ipValSpan.textContent = sdata.error ? sdata.error.slice(0, 96) : "部署未完成";
                         hint.replaceChildren();
-                        if (!sdata.auto_cleaned && sdata.delete_rg_url) {
-                            const rgName = sdata.resource_group || r.name;
-                            const delBtn = document.createElement("button");
-                            delBtn.type = "button";
-                            delBtn.className = "btn btn-sm btn-outline-danger mt-1";
-                            delBtn.textContent = "一键删除残留资源组 " + rgName;
-                            let armed = false;
-                            delBtn.addEventListener("click", async () => {
-                                if (!armed) {
-                                    armed = true;
-                                    delBtn.className = "btn btn-sm btn-danger mt-1";
-                                    delBtn.textContent = "再次点击确认永久删除 " + rgName;
-                                    return;
-                                }
-                                delBtn.disabled = true;
-                                delBtn.textContent = "正在提交删除任务…";
-                                try {
-                                    const fd = new FormData();
-                                    fd.append("csrf_token", csrfHeader);
-                                    if (sdata.expected_subscription) fd.append("expected_subscription", sdata.expected_subscription);
-                                    fd.append("resource_group", rgName);
-                                    fd.append("vm_name", rgName);
-                                    const dres = await fetch(sdata.delete_rg_url, {
-                                        method: "POST",
-                                        headers: { "Accept": "application/json", "X-Requested-With": "fetch", "X-CSRFToken": csrfHeader },
-                                        body: fd
-                                    });
-                                    const djson = await readPanelJson(dres);
-                                    if (!dres.ok || !djson.ok) throw new Error(djson.error || "删除提交失败");
-                                    delBtn.className = "btn btn-sm btn-secondary mt-1";
-                                    delBtn.textContent = "已提交删除资源组任务（稍后刷新任务日志）";
-                                } catch (derr) {
-                                    delBtn.disabled = false;
-                                    armed = false;
-                                    delBtn.className = "btn btn-sm btn-outline-danger mt-1";
-                                    delBtn.textContent = "删除失败：" + (derr.message || "重试");
-                                }
-                            });
-                            hint.appendChild(delBtn);
-                        } else if (sdata.auto_cleaned) {
+                        if (sdata.auto_cleaned) {
                             const okMsg = document.createElement("div");
                             okMsg.textContent = "已自动回收本次新建的资源组与 IP，未造成多余占费。";
                             hint.appendChild(okMsg);
@@ -2153,15 +2139,23 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     form.addEventListener("submit", async function (e) {
-        if (!window.fetch || !window.FormData) return;
         e.preventDefault();
-        if (quoteMonthlyHiddenEl) quoteMonthlyHiddenEl.value = field("total") ? field("total").textContent : "";
-        if (balanceAfterHiddenEl) balanceAfterHiddenEl.value = bankBalAfterEl ? bankBalAfterEl.textContent : "";
+        if (submitting) return;
+        if (!activeQuote || activeQuote.key !== quoteKey() || updateCoreQuotaGuard()) {
+            updatePreview();
+            return;
+        }
+        if (activeQuote.incomplete && !window.confirm(document.documentElement.lang.startsWith("en")
+            ? "Some prices or resources are missing. Actual charges may exceed this estimate. Continue?"
+            : "单价或资源清单不完整，实际费用可能高于估算。继续创建吗？")) return;
+        submitting = true;
+        if (quoteMonthlyHiddenEl) quoteMonthlyHiddenEl.value = activeQuote.total;
+        if (balanceAfterHiddenEl) balanceAfterHiddenEl.value = activeQuote.balance;
         const submitBtn = form.querySelector('button[type="submit"]');
         const origHtml = submitBtn ? submitBtn.innerHTML : "";
         if (submitBtn) {
             submitBtn.disabled = true;
-            submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>正在扣款出票…';
+            submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>正在提交开机任务…';
         }
         try {
             const res = await fetch(form.action, {
@@ -2190,7 +2184,8 @@ document.addEventListener("DOMContentLoaded", function () {
         } finally {
             if (submitBtn) {
                 submitBtn.innerHTML = origHtml;
-                submitBtn.disabled = !sizeHiddenEl.value || updateCoreQuotaGuard();
+                submitting = false;
+                submitBtn.disabled = !activeQuote || activeQuote.key !== quoteKey() || updateCoreQuotaGuard();
             }
         }
     });

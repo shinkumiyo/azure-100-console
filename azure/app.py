@@ -2432,7 +2432,7 @@ def vm_form_data(form, allowed_locations=None):
     if not valid_known:
         errors.append("位置选项无效")
     elif allowed_set and values["location"].lower() not in allowed_set:
-        errors.append("所选区域不在当前订阅允许部署的 5 个区域范围内")
+        errors.append(f"所选区域不在当前订阅允许部署的 {len(allowed_set)} 个区域范围内")
     valid_sku_name = bool(re.fullmatch(r"Standard_[A-Za-z0-9_]{2,64}", values["size"]))
     if values["size"] not in dict(VM_SIZES) and not valid_sku_name:
         errors.append("机型选项无效")
@@ -3195,7 +3195,10 @@ def deploy_vm_panel():
     credentials = Credential.query.order_by(Credential.account).all()
     if not credentials:
         return render_template("createvm.html", credential=None, all_credentials=[], values={}, errors=[], locations=VM_LOCATIONS, location_labels={}, allowed_locations=[], quick_locations=list(HOT_FULL_REGION_LOCATIONS), is_full_region=True, sizes=VM_SIZES, images=function.IMAGES, disk_sizes=DISK_SIZES, disk_types=DISK_TYPES, sku_catalog=planner.SKU_CATALOG, plan={}, plan_currency="USD", currency_symbol="$")
-    raw_cid = (request.values.get("credential_id") or "").strip()
+    ids = {value.strip() for value in request.values.getlist("credential_id")}
+    if len(ids) > 1:
+        abort(400)
+    raw_cid = next(iter(ids), "")
     target = Credential.query.get(int(raw_cid)) if re.fullmatch(r"[0-9]{1,18}", raw_cid) else None
     if target is None and (request.method == "POST" or raw_cid):
         abort(400)
@@ -3203,6 +3206,10 @@ def deploy_vm_panel():
         last_cid = session.get("last_deploy_credential_id")
         if isinstance(last_cid, int) or (isinstance(last_cid, str) and last_cid.isdigit()):
             target = Credential.query.get(int(last_cid))
+    if request.method == "POST":
+        expected = request.form.get("expected_subscription") or request.headers.get("X-Expected-Subscription")
+        if expected and expected.lower() != target.subscription_id.lower():
+            return jsonify(ok=False, error="订阅绑定已改变，请刷新页面后重试。"), 409
     return create_vm((target or credentials[0]).id)
 
 
@@ -3362,12 +3369,12 @@ def vm_list_data(credential_id):
 
 
 @app.route("/account/<int:credential_id>/vm/change-ip/<int:operation_id>/status")
+@app.route("/account/<int:credential_id>/operations/<int:operation_id>/status")
 @login_required
 def vm_operation_status(credential_id, operation_id):
     operation_log = OperationLog.query.filter_by(
         id=operation_id,
         credential_id=credential_id,
-        action="更换 IP",
     ).first_or_404()
     return jsonify(
         status=operation_log.status,
@@ -3398,7 +3405,6 @@ def vm_create_status(credential_id, operation_id):
         resource_group=operation_log.target,
         subscription_account=record.account,
         subscription_id=record.subscription_id,
-        delete_rg_url=url_for("delete_vm", credential_id=credential_id),
         receipt_url=url_for("create_vm", credential_id=credential_id, receipt=operation_id),
         logs_url=url_for("operation_logs", credential_id=credential_id),
         vms_url=url_for("vm_list", credential_id=credential_id),

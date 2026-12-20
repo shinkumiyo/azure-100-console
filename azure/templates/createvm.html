@@ -518,7 +518,7 @@
         <div class="bank-receipt-drawer d-none" id="bank-receipt-drawer" aria-live="polite">
             <div class="bank-receipt-paper" id="bank-receipt-paper">
                 <div class="receipt-top-head">
-                    <div class="receipt-bank-title">AZURE100 BANK · 扣款出票凭条</div>
+                    <div class="receipt-bank-title">Azure 100 Console · 部署回执</div>
                     <div class="receipt-serial" id="receipt-serial-line">—</div>
                 </div>
                 <div class="receipt-binding-strip d-none" id="receipt-binding-strip"></div>
@@ -625,7 +625,7 @@
             <p id="create-vm-preview-text" role="status">正在读取资源与单价…</p>
             <input type="hidden" name="quote_monthly" id="quote-monthly-hidden" value="">
             <input type="hidden" name="balance_after" id="balance-after-hidden" value="">
-            <button class="btn btn-primary w-100" type="submit"><i class="bi bi-rocket-takeoff me-2"></i>提交开机任务</button>
+            <button class="btn btn-primary w-100" type="submit" disabled><i class="bi bi-rocket-takeoff me-2"></i>提交开机任务</button>
             <div class="recent-receipts-panel mt-2 {{ '' if recent_receipts else 'd-none' }}" id="recent-receipts-panel">
                 <div class="recent-receipts-head">
                     <span><i class="bi bi-receipt-cutoff me-1" aria-hidden="true"></i>本订阅近期打印单</span>
@@ -643,5 +643,5 @@
 {% block scripts %}
 <link rel="stylesheet" href="{{ url_for('static', filename='deploy.css') }}">
 <script src="{{ url_for('static', filename='coin_sound.js') }}"></script>
-<script src="{{ url_for('static', filename='deploy.js') }}"></script>
+<script src="{{ url_for('static', filename='deploy.js', v=2) }}"></script>
 {% endblock %}

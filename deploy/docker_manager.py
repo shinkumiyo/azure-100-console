@@ -376,6 +376,10 @@ def menu(args):
                 cli(obj["Image"], "bootstrap-admin", "--recover")
             finally:
                 docker("start", obj["Id"])
+            ready(config().get("AZURE_MANAGER_ORIGIN", "").split("https://")[-1])
+            print("面板已就绪，请使用临时密码登录。")
+        else:
+            print("已取消重置。")
     elif choice == "5":
         print("更换域名前请先解绑 Passkey。请保证域名已解析并开放 TCP 80、443。")
         mode = input("1 自动 Caddy  2 已有反代  3 恢复 SSH 隧道  0 返回 [1] > ") or "1"

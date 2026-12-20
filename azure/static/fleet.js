@@ -232,13 +232,6 @@
         const account = section.dataset.account;
         const vmTarget = section.querySelector('.vms');
         const invTarget = section.querySelector('.inventory');
-        if (accountSummaries.delete(account)) {
-            updateGlobalKpis();
-            section.querySelector('.m-runway').textContent = '等待同步结果';
-            section.querySelector('.m-warnings').classList.add('d-none');
-            section.querySelectorAll('.fleet-metric-chip span').forEach(el => { el.textContent = '—'; });
-            invTarget.textContent = '附属资源待同步';
-        }
         let vmCount = 0;
         let loaded = false;
         const verdict = section.querySelector('.account-verdict');
@@ -256,6 +249,13 @@
                 if (cardProgEl) cardProgEl.classList.add('d-none');
                 return;
             }
+            if (accountSummaries.delete(account)) {
+                updateGlobalKpis();
+                section.querySelector('.m-runway').textContent = '等待同步结果';
+                section.querySelector('.m-warnings').classList.add('d-none');
+                section.querySelectorAll('.fleet-metric-chip span').forEach(el => { el.textContent = '—'; });
+                invTarget.textContent = '附属资源待同步';
+            }
             vmCount = vmData.count || 0;
             if (!vmCount) {
                 vmTarget.innerHTML = '<div class="py-2 small text-body-secondary">当前订阅暂无 VPS。</div>';
@@ -269,12 +269,16 @@
             loaded = true;
         } catch (err) {
             verdict.textContent = '同步未完成';
-            vmTarget.textContent = err.message || 'VM 查询失败';
+            if (accountSummaries.has(account)) {
+                verdict.textContent = '同步失败，显示上次快照';
+                section.querySelector('.m-runway').textContent = err.message || 'VM 查询失败';
+            } else vmTarget.textContent = err.message || 'VM 查询失败';
             if (cardProg) cardProg.fail(err.message || 'VM 查询失败');
             return;
         } finally {
             if (!loaded) {
                 delete section.dataset.loading;
+            filterCards();
                 if (window.AzureSyncProgress) window.AzureSyncProgress.setBusy(button, false);
                 else if (button) button.disabled = false;
             }
@@ -303,6 +307,7 @@
                 renderAccountSummary(section, vmCount, invData.analysis);
             }
             if (cardProg) cardProg.finish('订阅实例与附属资源已同步', 1400);
+            return true;
         } catch (err) {
             verdict.textContent = '附属资源未同步';
             if (cardProg) cardProg.fail(err.message || '附属资源查询失败');
@@ -318,6 +323,7 @@
             }
         } finally {
             delete section.dataset.loading;
+            filterCards();
             if (window.AzureSyncProgress) window.AzureSyncProgress.setBusy(button, false);
             else if (button) button.disabled = false;
         }
@@ -342,14 +348,16 @@
                 ? window.AzureSyncProgress.start(batchProgressEl, [{ at: 0, text: '准备依次同步 ' + total + ' 个订阅…' }], 1000, true)
                 : null;
             async function w() {
+                let failed = 0;
                 for (let idx = 0; idx < queue.length; idx++) {
                     const card = queue[idx];
                     const name = card.querySelector('h2')?.textContent || ('订阅 #' + (idx + 1));
                     if (batchProg) batchProg.step(((idx + 0.25) / total) * 100, '正在同步 (' + (idx + 1) + '/' + total + ')：' + name);
-                    await loadAccount(card, true);
+                    if (!await loadAccount(card, true)) failed++;
                     if (batchProg) batchProg.step(((idx + 1) / total) * 100, '已完成 (' + (idx + 1) + '/' + total + ')：' + name);
                 }
-                if (batchProg) batchProg.finish('全部 ' + total + ' 个可见订阅已同步完成', 2200);
+                if (failed) batchProg?.fail(failed + ' / ' + total + ' 个订阅未同步，请查看各订阅提示');
+                else batchProg?.finish('全部 ' + total + ' 个可见订阅已同步完成', 2200);
             }
             w().catch(err => {
                 if (batchProg) batchProg.fail(err.message || '批量同步失败');
@@ -361,15 +369,11 @@
     }
 
     const searchInput = document.getElementById('fleet-search');
-    if (searchInput) {
-        searchInput.addEventListener('input', function () {
-            const q = searchInput.value.trim().toLowerCase();
-            cards.forEach(function (card) {
-                const hit = !q || card.textContent.toLowerCase().includes(q);
-                card.classList.toggle('d-none', !hit);
-            });
-        });
+    function filterCards() {
+        const q = searchInput?.value.trim().toLowerCase();
+        cards.forEach(card => card.classList.toggle('d-none', Boolean(q && !card.textContent.toLowerCase().includes(q))));
     }
+    searchInput?.addEventListener('input', filterCards);
 
     async function worker() {
         for (const card of cards) {
@@ -378,35 +382,43 @@
     }
     worker().then(updateGlobalKpis);
 
-    // Poll ONLY local SQLite operation status for active IP swaps (0 Azure calls) and refresh the card once finished
-    const activeIpRow = document.querySelector('[data-active-ip-op]');
-    if (activeIpRow) {
-        const statusUrl = activeIpRow.dataset.activeIpOp;
-        const credId = activeIpRow.dataset.opCred;
-        let failures = 0;
-        async function pollIp() {
-            if (document.hidden) {
-                setTimeout(pollIp, 15000);
-                return;
-            }
-            try {
-                const res = await fetch(statusUrl, { cache: 'no-store' });
-                if (res.redirected || [401,403,404].includes(res.status)) return;
-                if (!res.ok) throw new Error();
-                const data = await readPanelJson(res);
-                failures = 0;
-                const statusEl = activeIpRow.querySelector('.op-status-text');
-                if (statusEl && data.status) statusEl.textContent = data.status;
-                if (data.finished) {
-                    const sum = document.getElementById('fleet-recent-summary');
-                    if (sum) sum.textContent = '最近任务 · 更换 IP · ' + (data.status || '已完成');
-                    const card = document.querySelector('.fleet-account-card[data-account="' + credId + '"]');
-                    if (card) loadAccount(card, true);
-                    return;
+    // Poll the local task log only. Coalesce simultaneous completions per subscription.
+    const pending = new Set(document.querySelectorAll('[data-active-op]'));
+    const dirty = new Set();
+    async function pollTasks() {
+        if (!document.hidden) {
+            for (const row of pending) {
+                try {
+                    const res = await fetch(row.dataset.activeOp, {cache: 'no-store'});
+                    if (res.redirected || [401,403].includes(res.status)) return;
+                    if (!res.ok) throw new Error();
+                    const data = await readPanelJson(res);
+                    row.dataset.failures = '0';
+                    row.querySelector('.op-status-text').textContent = data.status;
+                    if (row.previousElementSibling?.id === 'fleet-recent-summary') {
+                        row.previousElementSibling.textContent = '最近任务 · ' + row.dataset.action + ' · ' + data.status;
+                    }
+                    if (data.finished) {
+                        pending.delete(row);
+                        if (data.status === '成功') dirty.add(row.dataset.opCred);
+                    }
+                } catch {
+                    row.dataset.failures = String(Number(row.dataset.failures || 0) + 1);
+                    if (Number(row.dataset.failures) >= 4) {
+                        row.querySelector('.op-status-text').textContent = '同步未完成';
+                        pending.delete(row);
+                    }
                 }
-            } catch (e) { failures++; }
-            if (failures < 5) setTimeout(pollIp, 5000 * (1 + failures));
+            }
+            for (const id of dirty) {
+                if ([...pending].some(row => row.dataset.opCred === id)) continue;
+                const card = cards.find(item => item.dataset.account === id);
+                if (card?.dataset.loading) continue;
+                dirty.delete(id);
+                if (card) await loadAccount(card, true);
+            }
         }
-        setTimeout(pollIp, 5000);
+        if (pending.size || dirty.size) setTimeout(pollTasks, document.hidden ? 15000 : 5000);
     }
+    if (pending.size) setTimeout(pollTasks, 5000);
 })();

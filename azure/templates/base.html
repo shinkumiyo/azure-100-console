@@ -42,6 +42,7 @@
             </button>
             <div class="collapse navbar-collapse" id="main-navbar">
                 <ul class="navbar-nav ms-auto align-items-md-center">
+                    {% if request.endpoint != 'first_password' %}
                     <li class="nav-item">
                         <a class="nav-link {% if request.endpoint in ('deploy_vm_panel', 'create_vm') %}active{% endif %}" href="{{ url_for('deploy_vm_panel') }}">
                             <i class="bi bi-rocket-takeoff" aria-hidden="true"></i>
@@ -78,6 +79,7 @@
                             <span>系统设置</span>
                         </a>
                     </li>
+                    {% endif %}
                     <li class="nav-item">
                         <form method="post" action="{{ url_for('logout') }}">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

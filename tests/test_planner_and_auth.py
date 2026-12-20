@@ -1920,7 +1920,7 @@ class AzureAuthAndFleetTests(unittest.TestCase):
             rg_del.assert_called_once_with("sub-fx-1", unittest.mock.ANY, "Demo-Group")
             self.assertIn("已自动清理本次新建的资源组 Demo-Group", str(ctx.exception))
 
-        # 2. Failed VM create log exposes 1-click delete resource group button in /logs and JSON /vm/delete
+        # A failed deployment does not prove ownership of an existing resource group.
         fail_log = app_module.OperationLog(
             credential_id=cred.id, account=cred.account, action="创建 VM",
             target="Demo-Group", status="失败", detail="创建未完成，已保留资源组 Demo-Group",
@@ -1929,17 +1929,18 @@ class AzureAuthAndFleetTests(unittest.TestCase):
         app_module.db.session.commit()
         logs_res = self.client.get("/logs")
         self.assertEqual(logs_res.status_code, 200)
-        self.assertIn("删资源组", logs_res.get_data(as_text=True))
+        self.assertNotIn("删资源组", logs_res.get_data(as_text=True))
 
         status_res = self.client.get(f"/account/{cred.id}/vm/create/{fail_log.id}/status")
         self.assertEqual(status_res.status_code, 200)
         st = status_res.get_json()
+        self.assertNotIn("delete_rg_url", st)
         self.assertFalse(st["auto_cleaned"])
         self.assertEqual(st["resource_group"], "Demo-Group")
 
         with patch.object(app_module.task_executor, "submit") as sub_mock:
             del_res = self.client.post(
-                st["delete_rg_url"],
+                f"/account/{cred.id}/vm/delete",
                 headers={"X-CSRFToken": token, "Accept": "application/json", "X-Requested-With": "fetch"},
                 data={"resource_group": "Demo-Group", "vm_name": "Demo-Group", "expected_subscription": cred.subscription_id},
             )

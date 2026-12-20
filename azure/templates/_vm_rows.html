@@ -28,6 +28,7 @@
                 <input type="hidden" name="resource_group" value="{{ vm.resource_group }}">
                 <input type="hidden" name="vm_name" value="{{ vm.name }}">
                 <button class="btn btn-sm btn-success vm-action-button" type="button"
+                        {% if vm.power_state in ('运行中', '启动中', '停止中', '释放中') %}disabled{% endif %}
                         data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
                         data-confirm-title="启动实例"
                         data-en-data-confirm-body="Start {{ vm.name }} ({{ vm.size }}) on {{ credential.account }} and resume compute billing?"
@@ -45,10 +46,11 @@
                 <input type="hidden" name="resource_group" value="{{ vm.resource_group }}">
                 <input type="hidden" name="vm_name" value="{{ vm.name }}">
                 <button class="btn btn-sm btn-secondary vm-action-button" type="button"
+                        {% if vm.power_state in ('已停止并释放', '启动中', '停止中', '释放中') %}disabled{% endif %}
                         data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
                         data-confirm-title="停止并释放实例"
                         data-en-data-confirm-body="Deallocate {{ vm.name }} on {{ credential.account }}? Compute charges stop. The VM, disks and static IPs are retained. Disk and IP charges may continue."
-                        data-confirm-body="订阅 {{ credential.account }} · {{ vm.name }}。「停止并释放 (Deallocate)」只关闭并释放宿主机 CPU/内存（不会删除 VM、系统盘数据或静态 IP），关机期间立即停计虚拟机算力费，但系统盘与静态 IPv4 仍保留并按原规则计费，随时可点「启动」恢复；若要连磁盘和 IP 一起清零，请点右侧「删除资源组」。"
+                        data-confirm-body="停止并释放 {{ credential.account }} 中的 {{ vm.name }}？释放完成后算力停止计费，磁盘和静态公网 IP 将保留，可能继续计费。"
                         data-confirm-class="btn-secondary"
                         data-en-title="Deallocate {{ vm.name }} and keep disks and IPs" data-en-aria-label="Deallocate {{ vm.name }} and keep disks and IPs"
                         title="停机省CPU算力（保留VM/磁盘/静态IP，随时可再开机）" aria-label="停机免算力 {{ vm.name }}">

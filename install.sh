@@ -263,7 +263,11 @@ case "$1" in
        [[ $confirm == [yY] ]] || { echo '已取消重置。'; exit 0; }
        systemctl stop "$unit"
        trap 'systemctl start "$unit"' EXIT
-       cli bootstrap-admin --recover ;;
+       cli bootstrap-admin --recover
+       systemctl start "$unit"
+       trap - EXIT
+       health || die '密码已重置，但面板尚未就绪。请用菜单 6 检查服务状态。'
+       echo '面板已就绪，请使用临时密码登录。' ;;
     5) configure_https ;;
     6) require_install
        if [[ -n ${2:-} ]]; then cli unlock-ip -- "$2"; else

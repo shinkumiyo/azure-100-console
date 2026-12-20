@@ -78,8 +78,8 @@
     <summary class="fw-semibold" id="fleet-recent-summary">最近任务 · {{ recent[0].action }} · {{ recent[0].status }}</summary>
     {% for job in recent %}
     <div class="d-flex flex-wrap gap-3 mt-2 small"
-         {% if job.action == '更换 IP' and job.status in ('排队中', '执行中') %}
-         data-active-ip-op="{{ url_for('vm_operation_status', credential_id=job.credential_id, operation_id=job.id) }}"
+         {% if job.credential_id and job.status in ('排队中', '执行中') %}
+         data-action="{{ job.action }}" data-active-op="{{ url_for('vm_operation_status', credential_id=job.credential_id, operation_id=job.id) }}"
          data-op-cred="{{ job.credential_id }}"
          {% endif %}>
         <span>{{ job.created_at|local_datetime }}</span><strong>{{ job.account }}</strong>
@@ -235,4 +235,4 @@
 </div>
 {% endif %}
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='fleet.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='fleet.js', v=2) }}"></script>{% endblock %}
