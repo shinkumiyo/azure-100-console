@@ -1,4 +1,4 @@
-name: Docker installation smoke test
+name: Linux installation checks
 on:
   push:
     branches: [main, docker-validation]
@@ -6,6 +6,14 @@ on:
 permissions:
   contents: read
 jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo env RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" python3 tests/smoke_native.py
   clean-engine:
     runs-on: ubuntu-latest
     timeout-minutes: 12

@@ -1,5 +1,6 @@
 """Destructive integration test. Run only on a disposable GitHub-hosted runner."""
 import os
+from live_panel import verify, capture
 from pathlib import Path
 import subprocess
 import sys
@@ -17,19 +18,20 @@ def check():
     assert not dm.inspect(dm.NAME) and not dm.inspect(dm.PROXY)
     rev = os.environ["GITHUB_SHA"]
     # Only disposable containers. Never send a private URL or temporary login to CI logs.
-    subprocess.run([sys.executable, "-I", "deploy/docker_manager.py", "install", rev],
-                   check=True, stdin=subprocess.DEVNULL,
-                   stdout=subprocess.DEVNULL)
+    output = capture(sys.executable, "-I", "deploy/docker_manager.py", "install", rev)
     print("PASS checked-out installer, image build, bootstrap, private entry")
     entry = dm.config()["AZURE_MANAGER_ENTRY"]
+    verify(output, entry)
     subprocess.run([dm.MENU, "6", "192.0.2.10"], check=True)
-    subprocess.run([dm.MENU, "4"], input="Y\n", text=True, check=True, stdout=subprocess.DEVNULL)
+    reset = capture(dm.MENU, "4", answer="Y\n")
     dm.ready()
+    login = verify(reset, entry)
     with patch("builtins.input", return_value="y"):
         dm.menu(["7"])
     with patch.object(dm, "build", return_value=dm.owned(dm.NAME, dm.NAME)["Image"]):
         dm.upgrade(ROOT, rev)
     assert dm.config()["AZURE_MANAGER_ENTRY"] == entry
+    verify("", entry, login)
     print("PASS restart, IP unlock, upgrade")
     # Don't request an ACME certificate or advertise a public domain from CI.
     dm.configure("2", "panel.example.org")
