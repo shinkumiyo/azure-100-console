@@ -2165,7 +2165,9 @@ dialog.auth-panel::backdrop { background: #0a1b3280; }
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .inventory-grid,
+  .inventory-grid { grid-template-columns: minmax(0, 1fr); }
+  .inventory-item { flex-wrap: wrap; overflow-wrap: anywhere; }
+  .inventory-item > * { min-width: 0; max-width: 100%; }
   .planner-layout {
     grid-template-columns: 1fr;
   }
