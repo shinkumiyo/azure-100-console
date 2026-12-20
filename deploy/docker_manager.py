@@ -60,24 +60,34 @@ def config():
     return result
 
 
-def save_config(entry, host=""):
+def save_config(entry, host="", public=False):
     flag = "true" if host else "false"
     lines = ["AZURE_MANAGER_ENTRY=" + entry, "AZURE_MANAGER_REQUIRE_ENTRY=true",
              "AZURE_MANAGER_TRUST_PROXY=" + flag, "AZURE_MANAGER_SECURE_COOKIE=" + flag]
     if host:
         lines.append("AZURE_MANAGER_ORIGIN=https://" + host)
+    if public and not host:
+        lines.append("AZURE_MANAGER_BIND=0.0.0.0:7777")
     atomic(ENV, "\n".join(lines) + "\n")
 
 
+def helper():
+    src = Path(__file__).with_name("console.py")
+    return runpy.run_path(str(HOME / "console.py" if Path(__file__) == MENU else src))
+
+
 def show(local=False):
-    settings = config()
-    origin = settings.get("AZURE_MANAGER_ORIGIN")
-    if not origin and not local:
-        print("面板仅监听本机。执行 /usr/local/sbin/az100 5 配置 HTTPS：1 自动 Caddy，2 已有反代。")
-        return
-    if not origin:
-        print("在个人电脑建立隧道：ssh -N -L 127.0.0.1:7777:127.0.0.1:7777 user@server")
-    print("安全入口", (origin or "http://127.0.0.1:7777") + "/" + settings["AZURE_MANAGER_ENTRY"])
+    helper()["show"](ENV)
+
+
+def setup_access(first=False):
+    ui = helper()
+    choice = ui["access"](first)
+    if choice:
+        mode, value = choice
+        host = domain(value) if value else ""
+        with ui["site"](mode, host, caddyfile, HOME) as selected:
+            configure(selected, host)
 
 
 def domain(value):
@@ -124,7 +134,7 @@ def panel(image):
     return docker("run", "-d", "--name", NAME, "--label", LABEL + "=" + NAME,
                   "--restart", "unless-stopped", "--stop-timeout", TIMEOUT, "--network", "host",
                   "--env-file", ENV, "-v", str(STATE) + ":/root/azure:z", image,
-                  "gunicorn", "--bind", "127.0.0.1:7777", "--workers", "1", "--threads", "6",
+                  "gunicorn", "--bind", config().get("AZURE_MANAGER_BIND", "127.0.0.1:7777"), "--workers", "1", "--threads", "6",
                   "--timeout", TIMEOUT, "--graceful-timeout", "150", "--umask", "0o077", "app:app",
                   capture=True).strip()
 
@@ -172,6 +182,7 @@ def check_menu():
 
 def install_menu(src, rev):
     check_menu()
+    atomic(HOME / "console.py", (src / "deploy/console.py").read_text())
     atomic(HOME / "upgrade.py", (src / "deploy/upgrade.py").read_text())
     atomic(MENU, (src / "deploy/docker_manager.py").read_text(), 0o700)
     atomic(PROFILE, "# " + MARK + "\n" + (src / "deploy/az100-menu.sh").read_text(), 0o644)
@@ -202,14 +213,10 @@ def install(src, rev):
         print("初始化失败，保留诊断数据：", failed)
         raise
     print("重新登录 SSH 后运行 az，当前终端可使用 /usr/local/sbin/az100")
-    if sys.stdin.isatty():
-        host = input("Caddy 自动 HTTPS · 输入已解析的域名，回车跳过 > ").strip()
-        if host:
-            try:
-                configure("1", host)
-            finally:
-                show()
-            return
+    try:
+        setup_access(first=True)
+    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+        print("面板已安装，访问方式设置失败。", exc)
     show()
 
 
@@ -238,8 +245,6 @@ def restore(role, previous):
 def configure(mode, value):
     require(mode in ("1", "2", "3"), "无效的 HTTPS 模式")
     host = "" if mode == "3" else domain(value)
-    if mode == "3":
-        require(input("确认已停用外部反代，输入 SSH 继续 > ") == "SSH", "已取消")
     old = ENV.read_text()
     entry = config()["AZURE_MANAGER_ENTRY"]
     previous = owned(NAME, NAME)
@@ -263,7 +268,7 @@ def configure(mode, value):
             restore(PROXY, prior_proxy)
         raise
     try:
-        save_config(entry, host)
+        save_config(entry, host, public=mode == "3")
         panel(image)
         ready(host)
         if mode == "1":
@@ -272,6 +277,7 @@ def configure(mode, value):
                    "-v", str(HOME / "certs") + ":/data:z", "-v", str(HOME / "config") + ":/config:z",
                    CADDY, capture=True)
             print("正在验证证书和 HTTPS 入口，请稍候…")
+        if host:
             ready(host, True)
     except BaseException:
         print("配置未完成，正在恢复此前的访问方式。")
@@ -327,6 +333,8 @@ def uninstall():
     if input("确认完整卸载？[y/N] ").strip().lower() != "y":
         print("已取消卸载。")
         return
+    with helper()["site"]("remove", "", caddyfile, HOME):
+        pass
     for obj in targets:
         if obj:
             docker("stop", "-t", TIMEOUT, obj["Id"])
@@ -343,22 +351,13 @@ def uninstall():
 
 
 def menu(args):
-    if not args:
-        record = HOME / "REVISION"
-        version = record.read_text().strip()[:10] if record.exists() else ""
-        print(f"""
-  Azure 100 Console   ·   Docker   ·   {version}
-  1  安装面板           2  升级面板
-  3  查看安全入口       4  重置管理员密码
-  5  Caddy 自动 HTTPS   6  状态与解锁 IP
-  7  重启面板           8  完整卸载
-  0  退出""")
-    choice = args[0] if args else input("请选择 [0-8] > ").strip()
+    choice = args[0]
     if choice == "0":
         return
     if choice == "1":
-        require(not HOME.exists(), "已安装，请选择 2 升级。")
-        raise RuntimeError("请从项目目录运行 sh setup.sh docker")
+        ready(config().get("AZURE_MANAGER_ORIGIN", "").split("https://")[-1])
+        print("容器运行正常，安全入口响应正常。")
+        return
     if choice == "3":
         show(local=True)
         return
@@ -381,11 +380,24 @@ def menu(args):
         else:
             print("已取消重置。")
     elif choice == "5":
-        print("更换域名前请先解绑 Passkey。请保证域名已解析并开放 TCP 80、443。")
-        mode = input("1 自动 Caddy  2 已有反代  3 恢复 SSH 隧道  0 返回 [1] > ") or "1"
-        if mode != "0":
-            configure(mode, "" if mode == "3" else input("域名 > "))
+        setup_access()
+        show()
+    elif choice == "security":
+        if args[1] == "5":
+            old = ENV.read_text()
+            prior = retire(NAME)
+            try:
+                atomic(ENV, old.replace(config()["AZURE_MANAGER_ENTRY"], secrets.token_urlsafe(32)))
+                panel(obj["Image"])
+                ready(config().get("AZURE_MANAGER_ORIGIN", "").split("https://")[-1])
+            except BaseException:
+                atomic(ENV, old)
+                restore(NAME, prior)
+                raise
+            docker("rm", prior)
             show()
+        else:
+            docker("exec", obj["Id"], "flask", "--app", "app", "access-report", args[1])
     elif choice == "6":
         print("面板", obj["State"]["Status"])
         proxy = owned(PROXY, PROXY)
@@ -412,6 +424,10 @@ def main(args):
     os.environ.pop("DOCKER_CONTEXT", None)
     require(not Path("/etc/azure-manager.env").exists(), "检测到原生部署，拒绝覆盖")
     require(not HOME.is_symlink() and not STATE.is_symlink(), "数据目录异常")
+    if not args:
+        return helper()["dashboard"](True)
+    if args == ["6"]:
+        return helper()["security"]()
     with open("/run/az100-docker.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if args[:1] == ["upgrade"]:

@@ -9,6 +9,7 @@ import unicodedata
 from threading import Lock
 from urllib.parse import urlsplit
 
+import ipaddress
 import click
 import pyotp
 import qrcode
@@ -118,7 +119,12 @@ def install(panel):
 
     def gate():
         if entry and not origin and request.host.split(":")[0].lower() not in ("127.0.0.1", "localhost"):
-            return "Not Found", 404
+            if os.getenv("AZURE_MANAGER_BIND") != "0.0.0.0:7777":
+                return "Not Found", 404
+            try:
+                ipaddress.IPv4Address(request.host.split(":")[0])
+            except ValueError:
+                return "Not Found", 404
         if origin and (not request.is_secure or request.host_url.rstrip("/") != origin):
             return "Not Found", 404
         if entry and session.get("entry_digest") != entry_digest:

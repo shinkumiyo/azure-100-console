@@ -3,7 +3,7 @@
     const dict = {
     "高风险 · 未启用 HTTPS": "High risk · HTTPS is off",
     "公网 HTTP 会明文传输密码和会话凭证。攻击者可能窃取登录权限、操作订阅并产生费用。": "Public HTTP exposes passwords and session cookies. Attackers could take over your subscriptions and incur charges.",
-    "请仅通过本机或 SSH 隧道访问。": "Use only on localhost or through an SSH tunnel.",
+    "请限制 7777 端口的访问来源，并尽快启用 HTTPS。": "Restrict access to port 7777 and enable HTTPS as soon as possible.",
     "在 VPS 输入": "On your VPS, run",
     "选择 5 配置 Caddy 自动 HTTPS 反向代理。强烈建议随后在「账号安全」绑定 Passkey 或验证器 2FA。": "and choose 5 for the Caddy automatic HTTPS reverse proxy. We strongly recommend adding a passkey or authenticator 2FA under Account security.",
     "临时密码或弱密码必须更换后才能访问订阅。": "Replace your temporary or weak password before accessing subscriptions.",
@@ -2266,7 +2266,7 @@
         "常规设置已更新": "Preferences saved.",
         "账号安全设置已更新": "Security settings saved.",
         "请启用 HTTPS": "Enable HTTPS",
-        "当前连接使用 HTTP，请仅通过本机或 SSH 隧道访问。": "HTTP connection. Use only on localhost or through an SSH tunnel.",
+        "当前连接使用 HTTP，请限制 7777 端口的访问来源，并尽快启用 HTTPS。": "HTTP connection. Restrict access to port 7777 and enable HTTPS as soon as possible.",
         "首次登录必须更换临时密码，完成后才能访问订阅。": "Replace your temporary password before accessing subscriptions.",
         "新密码（至少 12 位）": "New password (at least 12 characters)",
         "使用 Passkey 登录": "Sign in with a passkey",

@@ -15,9 +15,10 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=AZURE_MANAGER_DATABASE_URI=sqlite:////var/lib/azure-manager/database.db
 Environment=AZURE_MANAGER_REQUIRE_ENTRY=true
 Environment=AZURE_MANAGER_WORKERS=2
+Environment=AZURE_MANAGER_BIND=127.0.0.1:7777
 EnvironmentFile=/etc/azure-manager.env
 UMask=0077
-ExecStart=/opt/azure-manager/.venv/bin/gunicorn --bind 127.0.0.1:7777 --workers 1 --worker-class gthread --threads 6 --timeout 180 --graceful-timeout 150 --umask 0o077 --error-logfile - app:app
+ExecStart=/opt/azure-manager/.venv/bin/gunicorn --bind ${AZURE_MANAGER_BIND} --workers 1 --worker-class gthread --threads 6 --timeout 180 --graceful-timeout 150 --umask 0o077 --error-logfile - app:app
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=180

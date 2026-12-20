@@ -1,5 +1,7 @@
 """Manage only the dedicated Azure 100 Caddy instance. Run from az100 as root."""
 import errno
+import runpy
+import secrets
 import os
 import re
 import shutil
@@ -117,7 +119,7 @@ def check_ports():
                     hint = "系统拒绝绑定，请检查服务权限和安全策略。"
                 else:
                     hint = "绑定失败，请检查系统网络设置。"
-                raise RuntimeError(f"{label} TCP {port} {hint} ({exc})") from exc
+                raise RuntimeError(f"{label} TCP {port} {hint}") from exc
 
 
 def prepare(stage, host):
@@ -178,9 +180,11 @@ def configure(stage, mode, host):
     if auto:
         prepare(stage, host)
     settings = [line for line in old.splitlines() if not line.startswith(
-        (b"AZURE_MANAGER_ORIGIN=", b"AZURE_MANAGER_TRUST_PROXY=", b"AZURE_MANAGER_SECURE_COOKIE="))]
+        (b"AZURE_MANAGER_ORIGIN=", b"AZURE_MANAGER_BIND=", b"AZURE_MANAGER_TRUST_PROXY=", b"AZURE_MANAGER_SECURE_COOKIE="))]
     flag = b"true" if host else b"false"
     settings += [b"AZURE_MANAGER_TRUST_PROXY=" + flag, b"AZURE_MANAGER_SECURE_COOKIE=" + flag]
+    if mode == "3":
+        settings.append(b"AZURE_MANAGER_BIND=0.0.0.0:7777")
     if host:
         settings.append(b"AZURE_MANAGER_ORIGIN=https://" + host.encode())
     try:
@@ -196,6 +200,7 @@ def configure(stage, mode, host):
             run("systemctl", "daemon-reload")
             run("systemctl", "enable", "--now", UNIT)
             print("Caddy 正在申请证书并验证 HTTPS，最多等待约 2 分钟。", flush=True)
+        if host:
             ready(host, True)
     except BaseException:
         print("配置失败，正在恢复原入口和服务。", file=sys.stderr)
@@ -218,31 +223,33 @@ def configure(stage, mode, host):
 
 
 def main():
-    if sys.argv[1:] == ["first-install"]:
-        print("Caddy 自动 HTTPS 反向代理 · 请先将域名解析到本机并放行 TCP 80 和 443。")
-        value = input("面板域名（如 panel.example.org，直接回车稍后配置） > ").strip()
-        if value:
-            host = domain(value)
-            with tempfile.TemporaryDirectory(dir=ROOT) as temp:
-                configure(Path(temp), "1", host)
+    helper = runpy.run_path(str(Path(__file__).with_name("console.py")))
+    if sys.argv[1:] == ["rotate"]:
+        old = ENV.read_bytes()
+        data = re.sub(rb"(?m)^AZURE_MANAGER_ENTRY=.*$", b"AZURE_MANAGER_ENTRY=" + secrets.token_urlsafe(32).encode(), old)
+        host = next((line.split("https://")[1] for line in old.decode().splitlines()
+                     if line.startswith("AZURE_MANAGER_ORIGIN=https://")), "")
+        try:
+            replace(ENV, data, 0o600)
+            run("systemctl", "restart", PANEL)
+            ready(host, False)
+        except BaseException:
+            replace(ENV, old, 0o600)
+            run("systemctl", "restart", PANEL)
+            raise
         return
     if sys.argv[1:] == ["uninstall"]:
-        remove_service(purge=True)
+        with helper["site"]("remove", "", caddyfile, ROOT):
+            remove_service(purge=True)
         return
-    print("1  Caddy 自动 HTTPS 反向代理（自动申请与续签证书）\n2  已有反向代理（手动配置）\n3  停用面板 Caddy，恢复 SSH 隧道\n0  返回")
-    mode = input("请选择 [1] > ").strip() or "1"
-    if mode == "0":
+    choice = helper["access"](sys.argv[1:] == ["first-install"])
+    if not choice:
         return
-    if mode not in ("1", "2", "3"):
-        raise ValueError("无效选项")
-    print("更换域名前请先解绑 Passkey。")
-    if mode == "1":
-        print("请将公网域名解析到本机并放行 TCP 80 和 443。已有网站占用端口时请使用选项 2。")
-    if mode == "3" and input("请先停用外部反代。输入 SSH 确认 > ") != "SSH":
-        return
-    host = "" if mode == "3" else domain(input("域名（如 panel.example.org） > "))
+    mode, value = choice
+    host = domain(value) if value else ""
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
-        configure(Path(temp), mode, host)
+        with helper["site"](mode, host, caddyfile, ROOT) as selected:
+            configure(Path(temp), selected, host)
 
 
 if __name__ == "__main__":

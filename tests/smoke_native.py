@@ -20,6 +20,7 @@ def check():
     entry = next(x.split("=", 1)[1] for x in env.read_text().splitlines()
                  if x.startswith("AZURE_MANAGER_ENTRY="))
     assert entry in capture(menu, "3")
+    assert "安全与登录管理" in capture(menu, answer="3\n6\n1\n2\n0\n0\n")
     login = verify(output, entry)
     capture(menu, "6", "192.0.2.10")
     capture(menu, "7", answer="Y\n")

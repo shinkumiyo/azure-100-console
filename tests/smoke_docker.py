@@ -33,17 +33,18 @@ def check():
     verify("", entry, login)
     print("PASS restart, IP unlock, upgrade")
     # Don't request an ACME certificate or advertise a public domain from CI.
-    dm.configure("2", "panel.example.org")
-    with patch("builtins.input", return_value="SSH"):
-        dm.configure("3", "")
+    dm.configure("3", "")
+    assert dm.config()["AZURE_MANAGER_BIND"] == "0.0.0.0:7777"
     # Exercise the real TLS path without requesting a public certificate.
     cfg = dm.caddyfile("panel.example.test").replace("    reverse_proxy", "    tls internal\n    reverse_proxy")
     ca = dm.HOME / "certs/caddy/pki/authorities/local/root.crt"
     with patch.object(dm, "caddyfile", return_value=cfg), patch.dict(os.environ, CURL_CA_BUNDLE=str(ca)):
         dm.configure("1", "panel.example.test")
+    assert "AZURE_MANAGER_BIND" not in dm.config()
     assert dm.owned(dm.PROXY, dm.PROXY)["State"]["Running"]
     assert dm.config()["AZURE_MANAGER_ENTRY"] == entry
     print("PASS actual Caddy container, local TLS, existing proxy and SSH modes")
+    assert "安全与登录管理" in capture(dm.MENU, answer="6\n1\n2\n0\n0\n")
     capture(dm.MENU, "8", answer="\n")
     assert dm.owned(dm.NAME, dm.NAME)["State"]["Running"]
     capture(dm.MENU, "8", answer="Y\n")

@@ -22,16 +22,8 @@ cli() {
         AZURE_MANAGER_DATABASE_URI="sqlite:///$data/database.db" "$root/.venv/bin/flask" --app app "$@")
 }
 show_link() {
-    load_config
-    if [[ -n ${AZURE_MANAGER_ORIGIN:-} ]]; then
-        printf '安全入口 %s/%s\n' "$AZURE_MANAGER_ORIGIN" "$AZURE_MANAGER_ENTRY"
-    elif [[ ${1:-} == local ]]; then
-        echo '在自己的电脑上运行，替换 SSH 用户和主机名'
-        echo 'ssh -N -L 127.0.0.1:7777:127.0.0.1:7777 user@server'
-        printf '保持隧道连接，然后打开 http://127.0.0.1:7777/%s\n' "$AZURE_MANAGER_ENTRY"
-    else
-        echo '面板仅监听本机。执行 /usr/local/sbin/az100 5 配置 HTTPS：1 自动 Caddy，2 已有反代。'
-    fi
+    require_install
+    "$root/.venv/bin/python" -I "$root/current/console.py" show "$conf"
 }
 health() {
     for _ in {1..25}; do
@@ -115,7 +107,9 @@ install_release() {
     fi
     local runtime
     umask 022
+    echo '[1/5] 检查系统依赖'
     install_dependencies
+    echo '[2/5] 准备面板版本'
     umask 077
     source_tree "$@"
     [[ -f $src/azure/admin_security.py && -f $src/install.sh && -f $src/deploy/az100-menu.sh && -f $src/deploy/caddy_manager.py ]] || die "此版本缺少安全模块或管理脚本"
@@ -131,7 +125,7 @@ install_release() {
     (
         umask 022
         chmod 755 "$release"
-        install -m 0644 "$src/deploy/caddy_manager.py" "$src/deploy/upgrade.py" "$release/"
+        install -m 0644 "$src/deploy/caddy_manager.py" "$src/deploy/console.py" "$src/deploy/upgrade.py" "$release/"
         if [[ -d "$src/.git" ]]; then
             git -C "$src" rev-parse HEAD > "$release/REVISION"
         fi
@@ -141,16 +135,18 @@ install_release() {
         cp "$src"/requirements{,-base}.txt "$release/"
         # The root-only checkout uses umask 077. Publish only code and public assets.
         chmod -R u=rwX,go=rX "$release/azure"
+        echo '[3/5] 创建独立 Python 环境'
         if [[ $runtime == managed ]]; then
-            python3 -Im pip install --only-binary=:all: --no-deps --target "$release/tools" 'uv==0.9.18'
+            PIP_ROOT_USER_ACTION=ignore python3 -Im pip install --only-binary=:all: --no-deps --target "$release/tools" 'uv==0.9.18'
             UV_PYTHON_INSTALL_DIR="$release/python" "$release/tools/bin/uv" venv --no-config \
-                --managed-python --python 3.12 --seed "$release/.venv"
+                --managed-python --python 3.12 --seed --quiet "$release/.venv"
             chmod -R u=rwX,go=rX "$release/python"
         else
             "$runtime" -Im venv "$release/.venv"
         fi
         runtime="$release/.venv/bin/python"
-        "$release/.venv/bin/pip" install -q -r "$release/requirements.txt"
+        echo '[4/5] 下载并安装依赖，首次运行可能需要几分钟'
+        "$release/.venv/bin/pip" install --disable-pip-version-check -r "$release/requirements.txt"
         "$release/.venv/bin/pip" check
         (cd "$release" && AZURE_MANAGER_DATABASE_URI=sqlite:///:memory: AZURE_MANAGER_MASTER_KEY="$("$runtime" -Ic 'import secrets;print(secrets.token_urlsafe(48))')" \
             PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=azure .venv/bin/python -c 'import app')
@@ -173,6 +169,7 @@ install_release() {
     install -Dm 0644 "$src/deploy/nginx-location.conf" /etc/nginx/snippets/azure-manager.conf
     install -m 0700 "$src/install.sh" /usr/local/sbin/az100
     install -m 0644 "$src/deploy/az100-menu.sh" /etc/profile.d/az100-menu.sh
+    echo '[5/5] 启动面板并检查服务'
     systemctl daemon-reload
     if [[ $action == 1 ]]; then cli bootstrap-admin; fi
     systemctl enable --now "$unit"
@@ -231,32 +228,21 @@ configure_https() {
     show_link
 }
 if [[ -z ${1:-} ]]; then
-    state=$(systemctl is-active "$unit" 2>/dev/null || true)
-    version=''
-    if [[ -f $root/current/REVISION ]]; then version=$(head -c 10 "$root/current/REVISION"); fi
-    printf '\n  Azure 100 Console   ·   原生部署   ·   %s   %s\n' "${state:-未安装}" "$version"
-    printf '%s\n' '  ─────────────────────────────────────────' \
-        '  1  安装面板           2  升级面板' \
-        '  3  查看安全入口       4  重置管理员密码' \
-        '  5  Caddy 自动 HTTPS 反向代理' \
-        '  6  状态与解锁 IP' \
-        '  7  重启面板           8  卸载面板' \
-        '  ─────────────────────────────────────────' '  0  退出'
-    read -rp '  请选择 [0-8] > ' choice
-    [[ $choice != 0 ]] || exit 0
-    set -- "$choice"
-    if [[ $choice == 6 ]]; then
-        systemctl is-active "$unit" || true
-        read -rp '输入要解锁的来源 IP，直接回车查看详细状态 > ' address
-        set -- 6 "$address"
+    if [[ -f $conf ]]; then
+        exec "$root/.venv/bin/python" -I "$root/current/console.py" native
     fi
+    set -- 1
 fi
 if [[ $1 == 2 && $# == 1 && ( ${choice:-} == 2 || ! -f $src/azure/app.py ) ]]; then
     require_install
     exec "$root/.venv/bin/python" -I "$root/current/upgrade.py"
 fi
 case "$1" in
-    1|2) install_release "$@" ;;
+    1|2) if [[ $1 == 1 && -f $conf && $src == /usr/local/sbin ]]; then
+             health || die '服务未就绪，请检查 journalctl -u azure-manager'
+             echo '服务响应正常'
+             systemctl --no-pager show "$unit" -p ActiveEnterTimestamp -p MemoryCurrent -p MainPID
+         else install_release "$@"; fi ;;
     3) show_link local ;;
     4) require_install
        read -rp '重置管理员密码并清除登录限制、验证方式和会话？[y/N] ' confirm || confirm=
@@ -266,17 +252,18 @@ case "$1" in
        cli bootstrap-admin --recover
        systemctl start "$unit"
        trap - EXIT
-       health || die '密码已重置，但面板尚未就绪。请用菜单 6 检查服务状态。'
+       health || die '密码已重置，但面板尚未就绪。请用菜单 1 检查服务状态。'
        echo '面板已就绪，请使用临时密码登录。' ;;
     5) configure_https ;;
     6) require_install
-       if [[ -n ${2:-} ]]; then cli unlock-ip -- "$2"; else
-           systemctl --no-pager status "$unit" || true
-           if [[ -f /etc/systemd/system/azure-manager-caddy.service ]]; then
-               systemctl --no-pager status azure-manager-caddy.service || true
-           fi
-           echo '如需解锁登录 IP，请在管理菜单选择 6。'
-       fi ;;
+       if [[ -n ${2:-} ]]; then cli unlock-ip -- "$2"
+       else "$root/.venv/bin/python" -I -c 'import runpy; runpy.run_path("/opt/azure-manager/current/console.py")["security"]()'; fi ;;
+    security) require_install
+       if [[ $2 == 5 ]]; then
+           lock_release
+           "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" rotate
+           show_link
+       else cli access-report "$2"; fi ;;
     7) require_install
        read -rp '请确认没有正在执行的任务。重启面板？[y/N] ' answer
        [[ $answer == [yY] ]] || exit 0

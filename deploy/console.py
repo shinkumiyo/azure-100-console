@@ -1,0 +1,232 @@
+"""Shared host-side menu and Caddy integration. Invoked with isolated Python."""
+import contextlib
+import ipaddress
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+MENU = "/usr/local/sbin/az100"
+CADDY = Path("/etc/caddy/Caddyfile")
+START = "# BEGIN Azure 100 Console managed site\n"
+END = "# END Azure 100 Console managed site\n"
+
+
+def read(path):
+    return dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
+
+
+def output(*args):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def public_ip():
+    ssh = os.getenv("SSH_CONNECTION", "").split()
+    candidates = ssh[2:3] + re.findall(r"inet ([\d.]+)/", output("ip", "-o", "-4", "addr", "show", "scope", "global"))
+    for value in candidates:
+        try:
+            ip = ipaddress.IPv4Address(value)
+            if ip.is_global and not ip.is_multicast:
+                return str(ip)
+        except ValueError:
+            continue
+    return ""
+
+
+def show(path):
+    cfg = read(path)
+    base = cfg.get("AZURE_MANAGER_ORIGIN")
+    if not base:
+        if cfg.get("AZURE_MANAGER_BIND") != "0.0.0.0:7777":
+            print("仅限本机访问。选择 5 配置 HTTPS，或选择 5 → 3 开启公网 HTTP。")
+            base = "http://127.0.0.1:7777"
+        else:
+            print("高风险 · HTTP 会明文传输密码和会话。请限制 7777 来源并尽快配置 HTTPS。")
+            ip = public_ip()
+            if not ip and sys.stdin.isatty():
+                ip = input("未识别到公网 IPv4，请输入 VPS 公网 IP（回车跳过） > ").strip()
+            if not ip:
+                print("未检测到公网 IP。请核对 VPS 网络和端口映射。")
+                return
+            base = "http://" + str(ipaddress.IPv4Address(ip)) + ":7777"
+    print("\n  安全入口  " + base + "/" + cfg["AZURE_MANAGER_ENTRY"] + "\n")
+
+
+def system_caddy():
+    if CADDY.is_file() and output("systemctl", "is-active", "caddy.service") == "active":
+        cmd = output("systemctl", "show", "caddy.service", "-p", "ExecStart", "--value")
+        if re.search(r"--config(?:=| )/etc/caddy/Caddyfile(?:\s|;|$)", cmd) and "--resume" not in cmd:
+            return True
+    return False
+
+
+def ports():
+    return output("ss", "-Hlntp", "( sport = :80 or sport = :443 )")
+
+
+def access(first=False):
+    if first and not sys.stdin.isatty():
+        return None
+    if first:
+        import termios
+        termios.tcflush(0, termios.TCIFLUSH)
+    busy = ports()
+    if system_caddy():
+        print("检测到系统 Caddy。将备份配置并复用现有服务。")
+    elif busy:
+        print("80 / 443 监听情况")
+        for line in busy.splitlines():
+            print(" ", line[:160])
+        print("如已有其他网站，请选 2 接入现有代理。")
+    print("\n  1  自动 HTTPS · Caddy\n  2  手动反代 · 已有网站\n  3  公网 HTTP · IP:7777（高风险）\n  0  " +
+          ("暂不开放，仅限本机" if first else "返回上一级"))
+    choice = input("  请选择 [0-3] > ").strip()
+    if choice in ("", "0"):
+        return None
+    if choice == "3":
+        print("将停用面板 HTTPS 并监听所有 IPv4 接口。密码、订阅凭据和会话可能被截获。")
+        print("请先解绑 Passkey，移除手动反代，并在防火墙中将 TCP 7777 限制为自己的 IP。")
+        if input("确认启用公网 HTTP？[y/N] > ").strip().lower() == "y":
+            return ("3", "")
+        return None
+    if choice not in ("1", "2"):
+        raise ValueError("请选择 0 到 3")
+    print("更换域名前请先解绑 Passkey。请确保域名已解析，TCP 80、443 可用。")
+    if choice == "2":
+        print("请先在本机代理配置 HTTPS → http://127.0.0.1:7777，保留 Host 并覆盖 X-Forwarded-Proto 和 X-Forwarded-For。")
+    host = input("  面板域名（0 返回） > ").strip()
+    return (choice, host) if host not in ("", "0") else None
+
+
+def put(data, expected):
+    st = CADDY.stat()
+    with tempfile.TemporaryDirectory(dir=CADDY.parent) as temp:
+        new = Path(temp) / "Caddyfile"
+        new.write_bytes(data)
+        os.chown(new, st.st_uid, st.st_gid)
+        os.chmod(new, st.st_mode & 0o777)
+        if CADDY.read_bytes() != expected:
+            raise RuntimeError("Caddy 配置已被其他进程修改，已停止。")
+        os.replace(new, CADDY)
+
+
+@contextlib.contextmanager
+def site(mode, host, template, root):
+    """Use an existing system Caddy only for a conventional root-managed Caddyfile."""
+    marker = root / "managed-site"
+    attach = mode == "1" and system_caddy()
+    if not attach and not marker.exists():
+        yield mode
+        return
+    if not system_caddy():
+        raise RuntimeError("原系统 Caddy 不可用，请先检查 caddy.service。")
+    for path in (CADDY, CADDY.parent):
+        if path.is_symlink() or path.stat().st_uid or path.stat().st_mode & 0o022:
+            raise RuntimeError("共享 Caddy 配置权限不安全，请改用手动反代。")
+    before = CADDY.read_bytes()
+    original = before.decode()
+    old = marker.read_text() if marker.exists() else ""
+    if old and original.count(old) != 1:
+        raise RuntimeError("面板站点已被手动更改，请核对 Caddyfile。")
+    base = original.replace(old, "", 1) if old else original
+    if START in base or END in base or (attach and host.lower() in base.lower()):
+        raise RuntimeError("已有同名站点或管理标记，未覆盖。请核对配置或选择手动反代。")
+    block = ""
+    if attach:
+        # Both templates begin with a dedicated global options block.
+        site_text = template(host).split("}\n", 1)[1]
+        if not site_text.startswith(host + " {"):
+            raise ValueError("站点模板异常")
+        block = "\n" + START + site_text + END
+    after = (base + block).encode()
+    if after == before:
+        yield "2" if attach else mode
+        return
+    backup = root / ("Caddyfile.backup-" + str(time.time_ns()))
+    backup.write_bytes(before)
+    backup.chmod(0o600)
+    print("已备份", backup)
+    put(after, before)
+    try:
+        subprocess.run(["caddy", "validate", "--config", str(CADDY), "--adapter", "caddyfile"],
+                       check=True, capture_output=True, timeout=30)
+        subprocess.run(["systemctl", "reload", "caddy.service"], check=True, timeout=45)
+        if block:
+            marker.write_text(block)
+        else:
+            marker.unlink(missing_ok=True)
+        yield "2" if attach else mode
+    except BaseException:
+        put(before, after)
+        if old:
+            marker.write_text(old)
+        else:
+            marker.unlink(missing_ok=True)
+        subprocess.run(["systemctl", "reload", "caddy.service"], check=True, timeout=45)
+        raise
+
+
+def security():
+    while True:
+        print("\n  安全与登录管理\n  1  最近登录记录\n  2  已封禁的 IP\n  3  解封指定 IP\n  4  解封全部 IP\n  5  更换安全入口\n  0  返回上一级")
+        action = input("  请选择 [0-5] > ").strip()
+        if action == "0":
+            return
+        if action == "3":
+            address = input("IP 地址（0 返回） > ").strip()
+            if address not in ("", "0"):
+                subprocess.run([MENU, "6", address])
+        elif action in ("1", "2", "4", "5"):
+            if action in ("4", "5") and input("确认执行？[y/N] > ").strip().lower() != "y":
+                continue
+            subprocess.run([MENU, "security", action])
+
+
+def dashboard(docker):
+    root = Path("/var/lib/azure-100-console" if docker else "/opt/azure-manager/current")
+    env = root / "panel.env" if docker else Path("/etc/azure-manager.env")
+    while env.is_file() and Path(MENU).exists():
+        cfg = read(env)
+        state = (output("docker", "inspect", "-f", "{{.State.Status}}", "azure-100-console")
+                 if docker else output("systemctl", "is-active", "azure-manager.service"))
+        running = state in ("active", "running")
+        origin = cfg.get("AZURE_MANAGER_ORIGIN")
+        public = cfg.get("AZURE_MANAGER_BIND") == "0.0.0.0:7777"
+        access_mode = origin or ("公网 HTTP · 7777 · 高风险" if public else "仅限本机 · 尚未开放")
+        version = (root / "REVISION").read_text().strip()[:10] if (root / "REVISION").exists() else "本地"
+        print("\n  Azure 100 Console     " + ("Docker" if docker else "原生部署") + "  " + version)
+        print("  " + ("● 运行中" if running else "○ 未运行") + "   " + access_mode)
+        print("""
+  ── 面板管理 ───────────────────────────
+  1  运行检查          2  升级面板
+  3  查看安全入口      4  重置管理员密码
+  5  HTTPS 与公网访问  6  安全与登录管理
+  7  重启服务          8  完整卸载
+  ──────────────────────────────────────
+  0  退出""")
+        choice = input("  请选择 [0-8] > ").strip()
+        if choice == "0":
+            break
+        if choice == "6":
+            security()
+        elif choice in list("1234578"):
+            subprocess.run([MENU, choice])
+        else:
+            print("请输入 0 到 8。")
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1] == "show":
+            show(Path(sys.argv[2]))
+        else:
+            dashboard(sys.argv[1] == "docker")
+    except (EOFError, KeyboardInterrupt):
+        print()

@@ -24,7 +24,9 @@ class CaddyTests(unittest.TestCase):
     def test_first_install_domain_or_skip(self):
         with patch.object(cm, "ROOT", self.stage), patch.object(cm, "configure") as configure, \
              patch.object(cm.sys, "argv", ["manager", "first-install"]), \
-             patch("builtins.input", side_effect=["", "Panel.example.org"]):
+             patch.object(cm.runpy, "run_path", return_value={
+                 "access": unittest.mock.Mock(side_effect=[None, ("1", "Panel.example.org")]),
+                 "site": lambda mode, *a: __import__("contextlib").nullcontext(mode)}):
             cm.main()
             configure.assert_not_called()
             cm.main()

@@ -854,7 +854,7 @@ def ensure_database_schema():
                 db.session.add(SecurityProfile(user_id=existing.id, must_change=True))
                 AdminSession.query.delete()
                 db.session.commit()
-        if "unlock-ip" not in sys.argv:
+        if not {"unlock-ip", "access-report"}.intersection(sys.argv):
             mark_interrupted_operations()
         for cached in ApiCache.query.filter(or_(ApiCache.key.like("op_audit:%"),
                                                ApiCache.key.like("deploy_receipts:%"))).yield_per(100):
@@ -2756,6 +2756,28 @@ def clear_login_failures(ip_address, account_key):
     with login_attempts_lock:
         LoginLimit.query.filter(LoginLimit.key.in_(keys)).delete(synchronize_session=False)
         db.session.commit()
+
+
+@app.cli.command("access-report")
+@click.argument("action", type=click.Choice(["1", "2", "4"]))
+def access_report(action):
+    if action == "1":
+        rows = LoginAudit.query.order_by(LoginAudit.id.desc()).limit(20).all()
+        click.echo("最近 20 条登录与安全记录 · UTC" if rows else "暂无记录")
+        for row in rows:
+            click.echo(f"{row.created_at:%Y-%m-%d %H:%M:%S}  {row.ip_address}  {row.status}  {row.detail!r}")
+        return
+    now = time.time()
+    locked = LoginLimit.query.filter(LoginLimit.key.startswith("ip:"), LoginLimit.locked_until > now)
+    if action == "4":
+        count = locked.delete(synchronize_session=False)
+        db.session.commit()
+        click.echo(f"已解除 {count} 个 IP 的封禁。账号限制单独计算。")
+        return
+    rows = locked.all()
+    click.echo("封禁来源和剩余时间" if rows else "当前没有被封禁的 IP")
+    for row in rows:
+        click.echo(f"{row.key[3:]}  {ceil((row.locked_until - now) / 60)} 分钟")
 
 
 @app.cli.command("unlock-ip")
