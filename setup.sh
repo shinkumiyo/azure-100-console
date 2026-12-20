@@ -4,8 +4,8 @@ set -eu
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 repo=shinkumiyo/azure-100-console
-rev=19fd6c31620ab866d5e463c8c3b08db54a0b5cc7
-checksum=1aeb0fcbd121547660206b2e5b97dc3708b8bb43b99a7e38c002b1f517e979f2
+rev=bc91c7a7ebd46a93ce9af52cb33b1a4ab3fa2dfb
+checksum=fa935b33609d8db6f06464678d782e8e556e6c1f88825aa92271edad1023c4f5
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -22,7 +22,7 @@ native() {
         wget -O "$dir/install.sh" "$url"
     fi
     (cd "$dir" && printf '%s  install.sh\n' "$checksum" | sha256sum -c -) || fail 'Installer checksum mismatch'
-    bash "$dir/install.sh" 1 "$repo" "$rev"
+    bash "$dir/install.sh" "${1:-1}" "$repo" "$rev"
 }
 
 docker_packages() {
@@ -80,7 +80,7 @@ container() {
     git -C "$checkout" fetch --depth 1 "https://github.com/$repo.git" "$rev"
     [ "$(git -C "$checkout" rev-parse FETCH_HEAD)" = "$rev" ] || fail 'Commit verification failed.'
     git -C "$checkout" checkout -q --detach FETCH_HEAD
-    python3 -I "$checkout/deploy/docker_manager.py" install "$rev"
+    python3 -I "$checkout/deploy/docker_manager.py" "${1:-install}" "$rev"
 }
 
 main() {
@@ -88,6 +88,17 @@ main() {
     if [ "$(id -u)" != 0 ]; then
         [ -f "$0" ] && has sudo || fail 'Run as root or use sudo sh setup.sh.'
         exec sudo sh "$0" "$@"
+    fi
+    if [ "${1:-}" = upgrade ]; then
+        umask 077
+        if [ -f /etc/azure-manager.env ]; then
+            native 2
+        elif [ -f /var/lib/azure-100-console/panel.env ]; then
+            container upgrade
+        else
+            fail 'No existing Azure 100 Console installation found.'
+        fi
+        return
     fi
     [ ! -e /etc/azure-manager.env ] || fail 'Existing installation detected. Refusing to overwrite.'
     if [ -e /var/lib/azure-100-console ] && [ "${1:-auto}" != docker ]; then fail 'Existing Docker data. Use az or sh setup.sh docker.'; fi
@@ -100,7 +111,7 @@ main() {
                 container
             fi ;;
         docker) container ;;
-        *) fail 'Usage: sh setup.sh [docker]' ;;
+        *) fail 'Usage: sh setup.sh [docker|upgrade]' ;;
     esac
 }
 
