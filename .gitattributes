@@ -1,0 +1,4 @@
+# Keep Linux installers and their release checksums independent of Git client settings.
+*.sh text eol=lf
+*.py text eol=lf
+*.service text eol=lf
