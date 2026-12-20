@@ -17,9 +17,10 @@ def check():
     assert not dm.inspect(dm.NAME) and not dm.inspect(dm.PROXY)
     rev = os.environ["GITHUB_SHA"]
     # Only disposable containers. Never send a private URL or temporary login to CI logs.
-    subprocess.run(["sh", "setup.sh", "docker"], check=True, stdin=subprocess.DEVNULL,
+    subprocess.run([sys.executable, "-I", "deploy/docker_manager.py", "install", rev],
+                   check=True, stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL)
-    print("PASS setup.sh, image build, bootstrap, private entry")
+    print("PASS checked-out installer, image build, bootstrap, private entry")
     entry = dm.config()["AZURE_MANAGER_ENTRY"]
     subprocess.run([dm.MENU, "6", "192.0.2.10"], check=True)
     subprocess.run([dm.MENU, "4"], input="RESET\n", text=True, check=True, stdout=subprocess.DEVNULL)

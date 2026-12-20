@@ -25,10 +25,12 @@ show_link() {
     load_config
     if [[ -n ${AZURE_MANAGER_ORIGIN:-} ]]; then
         printf '安全入口 %s/%s\n' "$AZURE_MANAGER_ORIGIN" "$AZURE_MANAGER_ENTRY"
-    else
+    elif [[ ${1:-} == local ]]; then
         echo '在自己的电脑上运行，替换 SSH 用户和主机名'
         echo 'ssh -N -L 127.0.0.1:7777:127.0.0.1:7777 user@server'
         printf '保持隧道连接，然后打开 http://127.0.0.1:7777/%s\n' "$AZURE_MANAGER_ENTRY"
+    else
+        echo '面板仅监听本机。执行 /usr/local/sbin/az100 5 配置 HTTPS：1 自动 Caddy，2 已有反代。'
     fi
 }
 health() {
@@ -168,7 +170,7 @@ install_release() {
     trap - ERR
     if [[ $action == 1 && -t 0 ]]; then
         if ! "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" first-install; then
-            echo '面板已安装，HTTPS 配置未完成。检查域名和端口后，在 az 菜单选择 5 重试。' >&2
+            echo '面板已安装，HTTPS 配置未完成。' >&2
         fi
     fi
     show_link
@@ -237,7 +239,7 @@ if [[ -z ${1:-} ]]; then
 fi
 case "$1" in
     1|2) install_release "$@" ;;
-    3) show_link ;;
+    3) show_link local ;;
     4) require_install
        read -rp '重置密码、验证方式和会话？输入 RESET 继续 ' confirm
        [[ $confirm == RESET ]] || exit 1

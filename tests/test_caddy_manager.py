@@ -1,3 +1,4 @@
+import errno
 import tempfile
 import unittest
 from pathlib import Path
@@ -56,6 +57,21 @@ class CaddyTests(unittest.TestCase):
                 cm.configure(self.stage, "1", "panel.example.org")
         self.system.assert_not_called()
         self.assertEqual(cm.ENV.read_bytes(), self.old)
+
+    def test_ipv6_disabled_does_not_block_ipv4(self):
+        with patch.object(cm.socket, "has_ipv6", True), patch.object(cm.socket, "socket") as factory:
+            sock = factory.return_value.__enter__.return_value
+            disabled = OSError(errno.EADDRNOTAVAIL, "IPv6 disabled")
+            sock.bind.side_effect = [None, disabled, None, disabled]
+            cm.check_ports()
+            self.assertEqual(sock.listen.call_count, 2)
+
+    def test_port_errors_are_specific(self):
+        for code, message in ((errno.EACCES, "拒绝绑定"), (errno.EADDRINUSE, "端口已被占用")):
+            with self.subTest(code=code), patch.object(cm.socket, "socket") as factory:
+                factory.return_value.__enter__.return_value.bind.side_effect = OSError(code, "failed")
+                with self.assertRaisesRegex(RuntimeError, "IPv4 TCP 80 .*" + message):
+                    cm.check_ports()
 
     def test_setup_and_disable(self):
         (self.stage / "new").mkdir()

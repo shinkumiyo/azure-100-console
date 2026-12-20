@@ -1,4 +1,5 @@
 """Manage only the dedicated Azure 100 Caddy instance. Run from az100 as root."""
+import errno
 import os
 import re
 import shutil
@@ -92,20 +93,37 @@ def caddy_binary(stage):
     raise RuntimeError("当前软件源没有可用的 Caddy，请使用已有反向代理。")
 
 
+def check_ports():
+    for port in (80, 443):
+        for family, address, label in ((socket.AF_INET, "0.0.0.0", "IPv4"),
+                                       (socket.AF_INET6, "::", "IPv6")):
+            v6 = family == socket.AF_INET6
+            if v6 and not socket.has_ipv6:
+                continue
+            try:
+                with socket.socket(family, socket.SOCK_STREAM) as sock:
+                    if v6:
+                        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sock.bind((address, port))
+                    sock.listen(1)
+            except OSError as exc:
+                if v6 and exc.errno in (errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT,
+                                         errno.EADDRNOTAVAIL, errno.ENOPROTOOPT):
+                    continue
+                if exc.errno == errno.EADDRINUSE:
+                    hint = f"端口已被占用。运行 ss -lntp 'sport = :{port}' 查看监听进程，已有反代请选择 5 → 2。"
+                elif exc.errno in (errno.EACCES, errno.EPERM):
+                    hint = "系统拒绝绑定，请检查服务权限和安全策略。"
+                else:
+                    hint = "绑定失败，请检查系统网络设置。"
+                raise RuntimeError(f"{label} TCP {port} {hint} ({exc})") from exc
+
+
 def prepare(stage, host):
     socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     if not SERVICE.exists():
-        for port in (80, 443):
-            for family in (socket.AF_INET, socket.AF_INET6):
-                if family == socket.AF_INET6 and not socket.has_ipv6:
-                    continue
-                with socket.socket(family, socket.SOCK_STREAM) as sock:
-                    if family == socket.AF_INET6:
-                        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-                    try:
-                        sock.bind(("", port))
-                    except OSError as exc:
-                        raise RuntimeError(f"TCP {port} 不可用。请检查现有网站或使用手动反代。") from exc
+        check_ports()
     binary = caddy_binary(stage)
     new = stage / "new"
     new.mkdir()

@@ -69,9 +69,12 @@ def save_config(entry, host=""):
     atomic(ENV, "\n".join(lines) + "\n")
 
 
-def show():
+def show(local=False):
     settings = config()
     origin = settings.get("AZURE_MANAGER_ORIGIN")
+    if not origin and not local:
+        print("面板仅监听本机。执行 /usr/local/sbin/az100 5 配置 HTTPS：1 自动 Caddy，2 已有反代。")
+        return
     if not origin:
         print("在个人电脑建立隧道：ssh -N -L 127.0.0.1:7777:127.0.0.1:7777 user@server")
     print("安全入口", (origin or "http://127.0.0.1:7777") + "/" + settings["AZURE_MANAGER_ENTRY"])
@@ -196,13 +199,16 @@ def install(src, rev):
         HOME.rename(failed)
         print("初始化失败，保留诊断数据：", failed)
         raise
-    show()
     print("重新登录 SSH 后运行 az，当前终端可使用 /usr/local/sbin/az100")
     if sys.stdin.isatty():
         host = input("Caddy 自动 HTTPS · 输入已解析的域名，回车跳过 > ").strip()
         if host:
-            configure("1", host)
-            show()
+            try:
+                configure("1", host)
+            finally:
+                show()
+            return
+    show()
 
 
 def retire(role):
@@ -366,7 +372,7 @@ def menu(args):
         require(not HOME.exists(), "已安装，请选择 2 升级。")
         raise RuntimeError("请从项目目录运行 sh setup.sh docker")
     if choice == "3":
-        show()
+        show(local=True)
         return
     if choice == "8":
         uninstall()
