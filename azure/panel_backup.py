@@ -5,7 +5,6 @@ import os
 import re
 import struct
 import sys
-import tempfile
 import zipfile
 import zlib
 from pathlib import Path
@@ -48,17 +47,6 @@ def unwrap(raw):
     if not raw.endswith(END) or not raw.startswith(_header(payload)):
         raise ValueError("Invalid migration package")
     return payload
-
-
-def save(folder, filename, data):
-    folder.mkdir(mode=0o700, exist_ok=True)
-    if folder.is_symlink() or not NAME.fullmatch(filename):
-        raise ValueError("Invalid backup path")
-    with tempfile.TemporaryDirectory(dir=folder) as tmp:
-        staged = Path(tmp) / "file"
-        staged.write_bytes(data)
-        staged.chmod(0o600)
-        staged.rename(folder / filename)
 
 
 def cipher(password, salt):

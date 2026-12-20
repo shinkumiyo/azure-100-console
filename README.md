@@ -74,11 +74,23 @@ curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-10
 | 选项 | 操作 | 选项 | 操作 |
 | --- | --- | --- | --- |
 | 1 | 首次安装 | 5 | 配置 Caddy 自动 HTTPS |
-| 2 | 备份并升级 | 6 | 查看状态或解锁 IP |
+| 2 | 升级面板 | 6 | 查看状态或解锁 IP |
 | 3 | 查看安全入口 | 7 | 重启面板 |
 | 4 | 重置管理员密码和验证方式 | 8 | 完整卸载 |
 
-**升级前**等待后台任务结束，并下载一份加密备份。选 2 升级。原生版提示输入仓库时填 `shinkumiyo/azure-100-console`。两种部署都使用[提交记录](https://github.com/shinkumiyo/azure-100-console/commits/main/)中的完整 40 位 SHA。容器版请看[容器管理](deploy/containers.md)。
+### 升级面板
+
+输入 `az` → 选 **2** 查看新版本和更新内容 → 按 **1** 升级，按 **0** 取消。已是最新版时不会停服。升级前请等待后台任务结束。
+
+旧菜单还要求填写仓库和提交号时，在 VPS 执行一次以下命令。它会识别原生或 Docker 部署，保留现有账号、入口和订阅。
+
+```bash
+curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh upgrade
+```
+
+### 下载备份
+
+在网页「系统设置 → 备份与恢复」验证身份、设置备份密码，下载加密 RAR 到自己的设备。服务器不再自动留存副本。升级不生成备份，程序回退也不会撤销数据库变更。
 
 ## 常见问题
 

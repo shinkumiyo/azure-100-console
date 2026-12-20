@@ -1,8 +1,8 @@
 <div class="preference-grid mb-4">
-    {% for label, value in [('数据库主文件', storage.size), ('订阅账号', storage.accounts), ('缓存记录', storage.rows), ('已保存的备份', storage.backups|length)] %}
+    {% for label, value in [('数据库主文件', storage.size), ('订阅账号', storage.accounts), ('缓存记录', storage.rows), ('备份格式', 'RAR')] %}
     <div class="preference-tile">
         <span class="small text-body-secondary">{{ label }}</span>
-        <strong class="d-block fs-5 mt-1" translate="no">{{ value }}{% if loop.first %} · {{ storage.engine }}{% elif loop.last %} / 10{% endif %}</strong>
+        <strong class="d-block fs-5 mt-1" translate="no">{{ value }}{% if loop.first %} · {{ storage.engine }}{% endif %}</strong>
     </div>
     {% endfor %}
 </div>
@@ -46,27 +46,25 @@
         </div>
         <p class="form-text">{{ password_rule }}</p>
         <button class="btn btn-primary" name="action" value="create"><i class="bi bi-download"></i> 下载加密备份（RAR）</button>
-        <p class="form-text">面板最多保留 10 份副本。达到上限后仍可下载。</p>
+        <p class="form-text">备份只下载到你的设备，服务器不保留副本。</p>
     </div>
+    {% if storage.backups %}
     <div class="border-top pt-3">
-        <h3 class="h6 fw-bold">备份文件（UTC）</h3>
+        <h3 class="h6 fw-bold">旧版服务器备份（UTC）</h3>
         {% for item in storage.backups %}
         <label class="backup-record">
             <input type="radio" class="form-check-input m-0" name="file" value="{{ item.name }}" {% if loop.first %}checked{% endif %}>
             <span class="font-monospace text-break" translate="no">{{ item.name }}</span><span class="ms-auto text-nowrap">{{ item.size }}</span>
             {% if item.name.endswith('.azbk') %}<span>旧版完整快照，仅供离线恢复</span>{% endif %}
         </label>
-        {% else %}
-        <span class="small text-body-secondary">暂无备份文件</span>
         {% endfor %}
-        {% if storage.backups %}
         <div class="d-flex align-items-center flex-wrap gap-3 mt-3">
             <button name="action" value="download" class="btn btn-outline-primary"><i class="bi bi-download"></i> 下载所选文件</button>
             <label class="small ms-md-auto"><input type="checkbox" name="confirm_delete" value="yes"> 确认永久删除所选文件</label>
             <button name="action" value="delete" class="btn btn-outline-danger">删除备份</button>
         </div>
-        {% endif %}
     </div>
+    {% endif %}
 </form>
 </details>
 <details class="border-top py-3" {% if not storage.accounts %}open{% endif %}>

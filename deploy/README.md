@@ -41,13 +41,13 @@ ssh -N -L 127.0.0.1:7777:127.0.0.1:7777 user@server
 | 选项 | 功能 |
 | --- | --- |
 | 1 | 首次安装，拒绝覆盖现有部署 |
-| 2 | 备份并升级。等待后台任务结束，再输入已审阅的 GitHub 仓库和 40 位提交哈希，或在新版源码目录执行 `sudo bash install.sh 2` |
+| 2 | 升级面板。自动检查发布版本，按 1 确认，按 0 取消 |
 | 3 | 查看安全入口和 SSH 隧道命令 |
-| 4 | 管理员恢复，输入 RESET 后重新生成临时密码，注销会话、清除登录限制和验证方式 |
+| 4 | 管理员恢复，默认取消，输入 Y 后重新生成临时密码，注销会话、清除登录限制和验证方式 |
 | 5 | Caddy 自动 HTTPS 反向代理。也可接入已有反代或恢复 SSH 隧道 |
 | 6 | 查看状态，或输入指定 IP 解锁 |
 | 7 | 确认后重启面板 |
-| 8 | 完整卸载。先移除站点对 azure-manager.conf 的引用。输入 UNINSTALL 后永久删除面板程序、专用服务账号、服务、菜单、数据库、密钥、配置和本机面板备份，不自动备份。不会删除 Azure 云资源，可能继续计费。 |
+| 8 | 完整卸载。先移除站点对 azure-manager.conf 的引用。默认取消，输入 Y 后永久删除面板程序、专用服务账号、服务、菜单、数据库、密钥、配置和本机面板备份，不自动备份。不会删除 Azure 云资源，可能继续计费。 |
 
 同一 IP 在 5 分钟内失败 5 次，锁定 999 分钟。SSH 隧道用户可能共用回环 IP。另有跨 IP 的账号保护，15 分钟内失败 10 次锁定账号 15 分钟。仅解除 IP 锁定不影响账号锁定。
 
@@ -91,7 +91,7 @@ include /etc/nginx/snippets/azure-manager.conf;
 
 网页只接收本面板生成的迁移包，上限 64 MB。RAR 容器内的 azure-100.azm 使用独立密码、scrypt 和 AES-256-GCM 加密。它不是 WinRAR 的密码模式，解压不会得到明文数据库。密码遗失无法恢复。只允许导入到无订阅、无规划、无任务历史的目标面板。导入使用数据库事务。
 
-服务器在数据库同级 panel-backups 目录保留最多 10 份副本。达到上限后仍可下载，不再另外保存。完整卸载会删除本机副本。使用手动 Nginx 反代时同步更新迁移上传限制。
+加密 RAR 直接下载到浏览器，不在服务器保留新副本。旧版已保存的备份仍可在网页下载或单独删除。
 
 ### 旧版 .azbk 完整快照
 
@@ -105,6 +105,6 @@ sudo /opt/azure-manager/.venv/bin/python /opt/azure-manager/azure/panel_backup.p
 
 程序放在 /opt/azure-manager/releases，current 指向当前版本。数据库与主密钥位于 /var/lib/azure-manager，安全入口和 HTTPS 配置在 /etc/azure-manager.env。保留单个 Gunicorn 工作进程。备份含敏感数据，应加密离线保存。
 
-升级前停服备份到 /var/backups/azure-manager/ 下的时间目录。失败时先停止服务，另存当前数据。将备份中的 azure-manager 目录、azure-manager.env、azure-manager.service 分别还原到 /var/lib、/etc、/etc/systemd/system，保留文件属主和权限。将 current 重新指向 previous 文件中的旧版本，执行 `sudo systemctl daemon-reload` 和 `sudo systemctl start azure-manager`。检查 `sudo journalctl -u azure-manager -n 50` 和入口。回退不会撤销已提交的 Azure 操作。
+升级会短暂停服，不自动复制数据库或配置。启动检查失败时尝试切回原程序，数据库变更不会自动回退。旧版本在 /var/backups/azure-manager/ 生成的历史文件保持原样。
 
 旧手工部署请先停服并完整备份。全新安装后停服，再恢复原数据库及对应 .master-key，保留目录 0700、文件 0600 和 azure-manager 属主。若原来使用环境变量密钥，需为新服务和 CLI 提供相同密钥。旧账号首次进入安全入口需改密。不要复制开发环境的 .venv、测试截图或整个 Git 目录。

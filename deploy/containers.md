@@ -22,20 +22,20 @@ The installer uses APT, DNF, Zypper, Pacman or APK. Configured repositories must
 
 ## 迁移旧版 · Migrate an earlier Docker installation
 
-旧版没有菜单时，先下载加密备份，再运行上方安装命令。脚本核对旧镜像名称、挂载路径和入口，输入 `UPGRADE` 后才会停机备份、更新容器。已安装菜单的版本直接选 2。
+旧版没有菜单时，先下载加密备份，再运行上方安装命令。脚本核对旧镜像名称、挂载路径和入口，输入 `1` 后才会更新容器。已安装菜单的版本直接选 2。
 
-If your previous Docker install lacks the menu, export an encrypted backup first. Run the installer again and enter `UPGRADE` after it checks the old image name, mount and private URL. If you already have the menu, use option 2.
+If your previous Docker install lacks the menu, export an encrypted backup first. Run the installer again and enter `1` after it checks the old image name, mount and private URL. If you already have the menu, use option 2.
 
 ## 运维 · Operations
 
-重新登录 SSH 后运行 `az`，或直接运行 `sudo /usr/local/sbin/az100`。升级时填写本仓库的 40 位提交号。新版启动检查失败时尝试恢复旧容器和数据。
+重新登录 SSH 后运行 `az`，或直接运行 `sudo /usr/local/sbin/az100`。选 2 自动检查发布版本，按 1 升级，按 0 取消。更新不生成备份，启动检查失败时尝试切回原容器，不撤销数据库变更。
 
-Reconnect over SSH and type `az`, or use `sudo /usr/local/sbin/az100`. Upgrades take a full 40-character commit SHA from this repository. A failed startup check triggers rollback to the old container and data.
+Reconnect over SSH and type `az`, or use `sudo /usr/local/sbin/az100`. Choose 2 to check for updates and 1 to proceed or 0 to cancel. No backup is created. Startup failures trigger a container rollback without reverting database changes.
 
 | 按键 / Key | 功能 / Action |
 | --- | --- |
 | 1 | 安装，已有部署拒绝覆盖 · Install with overwrite protection |
-| 2 | 停机备份并升级 · Back up and upgrade |
+| 2 | 升级面板 · Update panel |
 | 3 | 查看安全入口 · Show private URL |
 | 4 | 重置管理员和验证方式 · Reset credentials and factors |
 | 5 | 自动 Caddy、已有反代或 SSH · Automatic Caddy, existing proxy or SSH |
@@ -51,9 +51,9 @@ Point the domain at your server and make TCP 80 and 443 available. Choose 5 → 
 
 ### 数据与卸载 · Data and removal
 
-`/var/lib/azure-100-console` 保存配置、数据库、密钥、证书和升级前备份。请将加密 RAR 另存到服务器之外。输入 `UNINSTALL` 后将删除专用容器、菜单和上述目录，不卸载 Docker，不清理其他项目或删除 Azure 云资源。共享 Caddy 镜像会保留。
+`/var/lib/azure-100-console` 保存配置、数据库、密钥和证书。请将加密 RAR 另存到服务器之外。输入 `Y` 后将删除专用容器、菜单和上述目录，不卸载 Docker，不清理其他项目或删除 Azure 云资源。共享 Caddy 镜像会保留。
 
-`/var/lib/azure-100-console` contains configuration, database, keys, certificates and upgrade backups. Keep an encrypted RAR off the host. Confirming `UNINSTALL` deletes the panel containers, menu and this directory. Docker Engine, the shared Caddy image, unrelated projects and Azure resources remain.
+`/var/lib/azure-100-console` contains configuration, database, keys and certificates. Keep an encrypted RAR off the host. Confirming `Y` deletes the panel containers, menu and this directory. Docker Engine, the shared Caddy image, unrelated projects and Azure resources remain.
 
 ### 诊断 · Diagnostics
 

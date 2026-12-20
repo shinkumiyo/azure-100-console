@@ -74,11 +74,23 @@ Reconnect over SSH and type `az`, or run `sudo /usr/local/sbin/az100` in the cur
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
 | 1 | Install | 5 | Configure Caddy HTTPS |
-| 2 | Back up and upgrade | 6 | Check status or unlock an IP |
+| 2 | Update panel | 6 | Check status or unlock an IP |
 | 3 | Show private URL | 7 | Restart |
 | 4 | Reset admin password and factors | 8 | Uninstall and remove local data |
 
-Before upgrading, wait for pending tasks and download an encrypted backup. Choose option 2. If prompted for the repository, enter `shinkumiyo/azure-100-console` then supply the full 40-character SHA from the [commit history](https://github.com/shinkumiyo/azure-100-console/commits/main/). For Docker, see [container operations](deploy/containers.md).
+### Update the panel
+
+Run `az`, choose **2** to review the latest release, then **1** to update or **0** to cancel. The service stays online if already current. Wait for pending tasks before updating.
+
+If your old menu asks for a repository and commit SHA, run this once on the server. It detects native and Docker deployments and keeps your accounts, private URL and subscriptions.
+
+```bash
+curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh upgrade
+```
+
+### Download a backup
+
+Use Settings in the browser to download an encrypted RAR to your device. No new copy is kept on the server. Updates do not create backups. Rolling back the program will not undo database changes.
 
 ## FAQ
 

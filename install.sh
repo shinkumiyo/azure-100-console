@@ -94,6 +94,16 @@ install_dependencies() {
     python3 -Im pip --version >/dev/null || die '系统缺少 pip，请使用 setup.sh docker。'
     runtime=managed
 }
+rollback_release() {
+    trap - ERR
+    echo '升级失败，尝试切回原程序。数据库变更不会自动撤销。' >&2
+    systemctl stop "$unit" || true
+    ln -s "$previous" "$root/.rollback-$"
+    mv -Tf "$root/.rollback-$" "$root/current"
+    systemctl daemon-reload
+    systemctl start "$unit"
+    exit 1
+}
 install_release() {
     local action=$1
     lock_release
@@ -121,7 +131,10 @@ install_release() {
     (
         umask 022
         chmod 755 "$release"
-        install -m 0644 "$src/deploy/caddy_manager.py" "$release/"
+        install -m 0644 "$src/deploy/caddy_manager.py" "$src/deploy/upgrade.py" "$release/"
+        if [[ -d "$src/.git" ]]; then
+            git -C "$src" rev-parse HEAD > "$release/REVISION"
+        fi
         mkdir "$release/azure"
         cp "$src"/azure/*.py "$release/azure/"
         cp -R "$src/azure/templates" "$src/azure/static" "$release/azure/"
@@ -143,13 +156,10 @@ install_release() {
             PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=azure .venv/bin/python -c 'import app')
     )
     if [[ $action == 2 ]]; then
-        local backup="/var/backups/azure-manager/$(basename "$release")"
-        install -d -m 0700 "$backup"
+        previous=$(readlink -f "$root/current")
+        [[ $previous == "$root/releases/"* && -d $previous ]] || die '旧版本目录异常，已取消升级'
         systemctl stop "$unit"
-        trap 'systemctl start "$unit" || true' ERR
-        cp -a "$data" "$conf" /etc/systemd/system/"$unit" "$backup/"
-        readlink "$root/current" > "$backup/previous"
-        echo "升级前备份 $backup"
+        trap rollback_release ERR
     elif [[ $action == 1 ]]; then
         printf 'AZURE_MANAGER_ENTRY=%s\nAZURE_MANAGER_SECURE_COOKIE=false\nAZURE_MANAGER_TRUST_PROXY=false\n' \
             "$("$release/.venv/bin/python" -Ic 'import secrets;print(secrets.token_urlsafe(32))')" > "$conf"
@@ -166,8 +176,15 @@ install_release() {
     systemctl daemon-reload
     if [[ $action == 1 ]]; then cli bootstrap-admin; fi
     systemctl enable --now "$unit"
-    health || die '启动失败，请运行 journalctl -u azure-manager 查看日志。升级请按部署文档恢复备份。'
+    if ! health; then
+        if [[ $action == 2 ]]; then rollback_release; fi
+        die '启动失败，请运行 journalctl -u azure-manager 查看日志。'
+    fi
     trap - ERR
+    if [[ $action == 2 ]]; then
+        echo '面板升级完成。'
+        return
+    fi
     if [[ $action == 1 && -t 0 ]]; then
         if ! "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" first-install; then
             echo '面板已安装，HTTPS 配置未完成。' >&2
@@ -191,8 +208,8 @@ uninstall_panel() {
     echo '将永久删除面板程序、专用 Caddy 及证书、服务、菜单、数据库、凭据、密钥、配置和全部面板本机备份。'
     echo '删除目录 /opt/azure-manager、/var/lib/azure-manager、/var/backups/azure-manager'
     echo '请先移除站点对 azure-manager.conf 的引用并等待任务完成。Azure 云资源不会删除，仍可能继续计费。'
-    read -rp '输入 UNINSTALL 确认卸载 > ' confirm
-    [[ $confirm == UNINSTALL ]] || exit 0
+    read -rp '确认完整卸载？[y/N] ' confirm || confirm=
+    [[ $confirm == [yY] ]] || { echo '已取消卸载。'; exit 0; }
     "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" uninstall
     systemctl disable --now "$unit"
     rm -f /etc/systemd/system/azure-manager.service /etc/profile.d/az100-menu.sh
@@ -215,9 +232,11 @@ configure_https() {
 }
 if [[ -z ${1:-} ]]; then
     state=$(systemctl is-active "$unit" 2>/dev/null || true)
-    printf '\n  Azure 100 Console   ·   %s\n' "${state:-未安装}"
+    version=''
+    if [[ -f $root/current/REVISION ]]; then version=$(head -c 10 "$root/current/REVISION"); fi
+    printf '\n  Azure 100 Console   ·   原生部署   ·   %s   %s\n' "${state:-未安装}" "$version"
     printf '%s\n' '  ─────────────────────────────────────────' \
-        '  1  安装面板           2  备份并升级' \
+        '  1  安装面板           2  升级面板' \
         '  3  查看安全入口       4  重置管理员密码' \
         '  5  Caddy 自动 HTTPS 反向代理' \
         '  6  状态与解锁 IP' \
@@ -231,18 +250,17 @@ if [[ -z ${1:-} ]]; then
         read -rp '输入要解锁的来源 IP，直接回车查看详细状态 > ' address
         set -- 6 "$address"
     fi
-    if [[ $choice == 2 && ! -f $src/azure/app.py ]]; then
-        read -rp 'GitHub owner/repo > ' repo
-        read -rp '40 位提交哈希 > ' commit
-        set -- 2 "$repo" "$commit"
-    fi
+fi
+if [[ $1 == 2 && $# == 1 && ( ${choice:-} == 2 || ! -f $src/azure/app.py ) ]]; then
+    require_install
+    exec "$root/.venv/bin/python" -I "$root/current/upgrade.py"
 fi
 case "$1" in
     1|2) install_release "$@" ;;
     3) show_link local ;;
     4) require_install
-       read -rp '重置密码、验证方式和会话？输入 RESET 继续 ' confirm
-       [[ $confirm == RESET ]] || exit 1
+       read -rp '重置管理员密码并清除登录限制、验证方式和会话？[y/N] ' confirm || confirm=
+       [[ $confirm == [yY] ]] || { echo '已取消重置。'; exit 0; }
        systemctl stop "$unit"
        trap 'systemctl start "$unit"' EXIT
        cli bootstrap-admin --recover ;;

@@ -1003,8 +1003,15 @@ class AppTests(unittest.TestCase):
             fields = dict(backup_password=secret, backup_confirm=secret)
             action("create", password="bad", **fields)
             self.assertFalse((root/"panel-backups").exists())
-            action("create", **fields)
-            backup, = app_module.panel_backup.files(root/"panel-backups")
+            with action("create", **fields) as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data[:4], b"Rar!")
+                self.assertIn("attachment", response.headers["Content-Disposition"])
+                self.assertFalse((root/"panel-backups").exists())
+                # Existing server-side downloads from earlier releases remain manageable.
+                backup = root / "panel-backups" / "az100-20250101-100000-1234abcd.rar"
+                backup.parent.mkdir()
+                backup.write_bytes(response.data)
             self.assertEqual(action("download", file="../database.db").status_code, 302)
             with action("download", file=backup.name) as response:
                 self.assertEqual(response.data, backup.read_bytes())

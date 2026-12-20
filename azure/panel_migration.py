@@ -141,7 +141,6 @@ def install(panel):
         if not archive.LOCK.acquire(blocking=False):
             return back("正在处理备份，请稍后重试")
         try:
-            backups = {p.name: p for p in archive.files(folder)}
             if action == "create":
                 secret = request.form.get("backup_password", "")
                 if not admin_security.strong_password(secret) or secret == password:
@@ -155,13 +154,11 @@ def install(panel):
                 except OverflowError:
                     return back("迁移数据超过大小限制")
                 filename = datetime.now(timezone.utc).strftime("az100-%Y%m%d-%H%M%S-") + secrets.token_hex(4) + ".rar"
-                if len(backups) < 10:
-                    archive.save(folder, filename, data)
                 panel.record_login_audit(current_user.username, panel.login_client_ip(), "成功", "下载加密备份")
                 return send_file(io.BytesIO(data), as_attachment=True, download_name=filename,
                                  mimetype="application/vnd.rar", conditional=False, etag=False)
             else:
-                target = backups.get(request.form.get("file"))
+                target = next((p for p in archive.files(folder) if p.name == request.form.get("file")), None)
                 if not target:
                     return back("备份文件不存在")
                 if action == "download":

@@ -58,7 +58,7 @@ class DockerManagerTests(unittest.TestCase):
         db = dm.STATE / "database.db"
         db.write_text("before")
         def fail(*args):
-            db.write_text("changed")
+            self.assertFalse((dm.HOME / "backups").exists())
             raise RuntimeError("migration failed")
         self.ready.side_effect = fail
         with patch.object(dm, "build", return_value="image"), self.assertRaises(RuntimeError):
@@ -67,14 +67,15 @@ class DockerManagerTests(unittest.TestCase):
         self.docker.assert_called_with("start", "abc")
 
     def test_reset_restarts_on_failure(self):
-        with patch("builtins.input", return_value="RESET"), \
+        with patch("builtins.input", return_value="Y"), \
              patch.object(dm, "cli", side_effect=RuntimeError), self.assertRaises(RuntimeError):
             dm.menu(["4"])
         self.docker.assert_called_with("start", "abc")
 
     def test_cancel_uninstall(self):
-        with patch("builtins.input", return_value="no"):
-            dm.menu(["8"])
+        for answer in ("", "n", "N", "no", "yes", "UNINSTALL", "1"):
+            with self.subTest(answer=answer), patch("builtins.input", return_value=answer):
+                dm.menu(["8"])
         self.docker.assert_not_called()
         self.assertTrue(dm.ENV.exists())
 

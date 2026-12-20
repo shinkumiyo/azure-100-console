@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import secrets
 import shutil
 import signal
@@ -24,7 +25,6 @@ ENV = HOME / "panel.env"
 STATE = HOME / "state"
 MENU = Path("/usr/local/sbin/az100")
 PROFILE = Path("/etc/profile.d/az100-menu.sh")
-REPO = "https://github.com/shinkumiyo/azure-100-console.git"
 CADDY = "caddy:2-alpine"
 MARK = "Azure 100 Console Docker"
 TIMEOUT = 180
@@ -170,10 +170,12 @@ def check_menu():
                 "已有其他管理脚本，拒绝覆盖 " + str(path))
 
 
-def install_menu(src):
+def install_menu(src, rev):
     check_menu()
+    atomic(HOME / "upgrade.py", (src / "deploy/upgrade.py").read_text())
     atomic(MENU, (src / "deploy/docker_manager.py").read_text(), 0o700)
     atomic(PROFILE, "# " + MARK + "\n" + (src / "deploy/az100-menu.sh").read_text(), 0o644)
+    atomic(HOME / "REVISION", rev + "\n")
 
 
 def install(src, rev):
@@ -190,7 +192,7 @@ def install(src, rev):
         cli(image, "bootstrap-admin")
         panel(image)
         ready()
-        install_menu(src)
+        install_menu(src, rev)
     except BaseException:
         current = owned(NAME, NAME)
         if current:
@@ -288,13 +290,8 @@ def upgrade(src, rev, legacy=False):
     require(old and not inspect(NAME + "-previous"), "未找到可升级实例或上次升级未完成")
     settings = config()
     image = build(src, rev)
-    snapshot = HOME / "backups" / (time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3))
-    snapshot.mkdir(parents=True, mode=0o700)
     docker("stop", "-t", TIMEOUT, old["Id"])
     try:
-        shutil.copytree(STATE, snapshot / "state", symlinks=True)
-        shutil.copy2(ENV, snapshot / "panel.env")
-        atomic(snapshot / "image", old["Image"] + "\n")
         docker("rename", old["Id"], NAME + "-previous")
     except BaseException:
         docker("start", old["Id"])
@@ -302,33 +299,21 @@ def upgrade(src, rev, legacy=False):
     try:
         panel(image)
         ready(settings.get("AZURE_MANAGER_ORIGIN", "").split("https://")[-1])
-        install_menu(src)
+        install_menu(src, rev)
     except BaseException:
-        print("升级失败，恢复原数据和容器。")
+        print("升级失败，尝试恢复原容器。数据库变更不会自动撤销。")
         new = owned(NAME, NAME)
         if new:
             docker("rm", "-f", new["Id"])
-        STATE.rename(snapshot / "failed-state")
-        (snapshot / "state").rename(STATE)
         docker("rename", old["Id"], NAME)
         docker("start", old["Id"])
         raise
     docker("rm", old["Id"])
-    print("升级完成，升级前备份：", snapshot)
+    print("面板已升级到", rev[:10])
 
 
 def update():
-    rev = input("输入 shinkumiyo/azure-100-console 的 40 位提交号 > ").strip()
-    require(re.fullmatch("[a-f0-9]{40}", rev), "无效提交号")
-    with tempfile.TemporaryDirectory() as d:
-        src = Path(d)
-        run("git", "init", "-q", src)
-        run("git", "-C", src, "fetch", "--depth", "1", REPO, rev)
-        require(run("git", "-C", src, "rev-parse", "FETCH_HEAD", capture=True).strip() == rev,
-                "提交号不匹配")
-        run("git", "-C", src, "checkout", "-q", "--detach", rev)
-        require((src / "deploy/docker_manager.py").is_file(), "此版本不支持 Docker 管理")
-        upgrade(src, rev)
+    runpy.run_path(str(HOME / "upgrade.py"))["update"](HOME, upgrade)
 
 
 def uninstall():
@@ -339,7 +324,8 @@ def uninstall():
     require(HOME.resolve() == HOME and not any(os.path.ismount(p) for p in [HOME, *HOME.rglob("*")]),
             "数据目录含独立挂载点，请先处理")
     print("永久删除面板、专用 Caddy、证书、数据库、密钥及本地备份。保留 Docker 引擎及云资源。")
-    if input("输入 UNINSTALL 确认 > ") != "UNINSTALL":
+    if input("确认完整卸载？[y/N] ").strip().lower() != "y":
+        print("已取消卸载。")
         return
     for obj in targets:
         if obj:
@@ -358,9 +344,11 @@ def uninstall():
 
 def menu(args):
     if not args:
-        print("""
-  Azure 100 Console Docker
-  1  安装面板           2  备份并升级
+        record = HOME / "REVISION"
+        version = record.read_text().strip()[:10] if record.exists() else ""
+        print(f"""
+  Azure 100 Console   ·   Docker   ·   {version}
+  1  安装面板           2  升级面板
   3  查看安全入口       4  重置管理员密码
   5  Caddy 自动 HTTPS   6  状态与解锁 IP
   7  重启面板           8  完整卸载
@@ -382,7 +370,7 @@ def menu(args):
     if choice == "2":
         update()
     elif choice == "4":
-        if input("清除登录限制、会话和验证方式，输入 RESET 继续 > ") == "RESET":
+        if input("重置管理员密码并清除登录限制、验证方式和会话？[y/N] ").strip().lower() == "y":
             docker("stop", "-t", TIMEOUT, obj["Id"])
             try:
                 cli(obj["Image"], "bootstrap-admin", "--recover")
@@ -422,12 +410,15 @@ def main(args):
     require(not HOME.is_symlink() and not STATE.is_symlink(), "数据目录异常")
     with open("/run/az100-docker.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if args[:1] == ["install"]:
+        if args[:1] == ["upgrade"]:
+            require(HOME.is_dir(), "未找到 Docker 面板")
+            upgrade(Path(__file__).resolve().parents[1], args[1], legacy=True)
+        elif args[:1] == ["install"]:
             src = Path(__file__).resolve().parents[1]
             if HOME.exists():
                 require(not MENU.exists() and owned(NAME, NAME, legacy=True),
                         "已有部署，请从 az 菜单升级")
-                require(input("将备份并接管旧版面板容器，输入 UPGRADE 继续 > ") == "UPGRADE", "已取消")
+                require(input("将升级旧版面板容器，输入 1 继续 > ") == "1", "已取消")
                 upgrade(src, args[1], legacy=True)
                 show()
             else:

@@ -23,7 +23,7 @@ def check():
     print("PASS checked-out installer, image build, bootstrap, private entry")
     entry = dm.config()["AZURE_MANAGER_ENTRY"]
     subprocess.run([dm.MENU, "6", "192.0.2.10"], check=True)
-    subprocess.run([dm.MENU, "4"], input="RESET\n", text=True, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([dm.MENU, "4"], input="Y\n", text=True, check=True, stdout=subprocess.DEVNULL)
     dm.ready()
     with patch("builtins.input", return_value="y"):
         dm.menu(["7"])
@@ -43,7 +43,7 @@ def check():
     assert dm.owned(dm.PROXY, dm.PROXY)["State"]["Running"]
     assert dm.config()["AZURE_MANAGER_ENTRY"] == entry
     print("PASS actual Caddy container, local TLS, existing proxy and SSH modes")
-    with patch("builtins.input", return_value="UNINSTALL"):
+    with patch("builtins.input", return_value="Y"):
         dm.menu(["8"])
     assert not dm.HOME.exists() and not dm.MENU.exists() and not dm.PROFILE.exists()
     assert not dm.inspect(dm.NAME)
