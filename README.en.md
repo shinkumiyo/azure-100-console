@@ -32,12 +32,12 @@ curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-10
 
 The installer reuses a running local Docker Engine. If it is missing, the script attempts to install and start it using your configured repositories. The dashboard and Caddy run in separate containers with the same `az` menu as native installs. See [wget, migration and container operations](deploy/containers.md).
 
-The [bootstrap script](setup.sh) verifies the native installer against a pinned checksum. Keep port **7777** private. You do not need an inbound firewall rule for it.
+Review the [bootstrap script](setup.sh). For HTTPS point your domain to the VPS and open TCP ports 80 and 443.
 
 ### First sign-in
 
-1. **Set up HTTPS.** Point a domain at the server and make TCP ports 80 and 443 available. Enter the domain when prompted so Caddy can obtain a certificate. Press Enter to skip.
-2. **Save the private URL.** The installer prints a random username, a temporary password and a URL with a private path. Open the complete HTTPS URL. For installations without a domain, run the suggested SSH tunnel command on your own computer first.
+1. **Choose access.** In setup or `az → 5`, select **1** for automatic Caddy HTTPS, **2** for your own proxy or **3** for public HTTP. Choose 0 to leave access unchanged. Automatic mode can reuse a standard systemd Caddy service with `/etc/caddy/Caddyfile`. It backs up, validates and reloads the configuration. For manual mode, first proxy your domain to `127.0.0.1:7777`, preserve Host and overwrite forwarded protocol and IP headers.
+2. **Save the URL.** Use `az → 3` to display it. HTTP exposes passwords and session cookies. Restrict TCP 7777 to your IP before enabling HTTP. HTTPS binds the panel to loopback. Remove any unused cloud firewall rules. An upgrade preserves existing access settings.
 3. **Change both credentials.** First sign-in requires a new username and password. After configuring a fixed HTTPS domain, add a passkey or an authenticator in account security. Switch languages in the top right.
 
 ## Using the console
@@ -73,8 +73,8 @@ Reconnect over SSH and type `az`, or run `sudo /usr/local/sbin/az100` in the cur
 
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
-| 1 | Install | 5 | Configure Caddy HTTPS |
-| 2 | Update panel | 6 | Check status or unlock an IP |
+| 1 | Service check | 5 | HTTPS and public access |
+| 2 | Update panel | 6 | Login history, IP locks and entry rotation |
 | 3 | Show private URL | 7 | Restart |
 | 4 | Reset admin password and factors | 8 | Uninstall and remove local data |
 
