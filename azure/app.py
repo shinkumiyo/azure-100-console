@@ -3748,7 +3748,6 @@ def operation_logs():
         "logs.html",
         pagination=pagination,
         credentials=all_credentials,
-        cred_subscriptions={c.id: c.subscription_id for c in all_credentials},
         op_audits=op_audits,
         statuses=TASK_STATUSES,
         selected_status=status,

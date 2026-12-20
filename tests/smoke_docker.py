@@ -28,8 +28,7 @@ def check():
     login = verify(reset, entry)
     with patch("builtins.input", return_value="y"):
         dm.menu(["7"])
-    with patch.object(dm, "build", return_value=dm.owned(dm.NAME, dm.NAME)["Image"]):
-        dm.upgrade(ROOT, rev)
+    dm.upgrade(ROOT, rev)
     assert dm.config()["AZURE_MANAGER_ENTRY"] == entry
     verify("", entry, login)
     print("PASS restart, IP unlock, upgrade")
@@ -45,8 +44,9 @@ def check():
     assert dm.owned(dm.PROXY, dm.PROXY)["State"]["Running"]
     assert dm.config()["AZURE_MANAGER_ENTRY"] == entry
     print("PASS actual Caddy container, local TLS, existing proxy and SSH modes")
-    with patch("builtins.input", return_value="Y"):
-        dm.menu(["8"])
+    capture(dm.MENU, "8", answer="\n")
+    assert dm.owned(dm.NAME, dm.NAME)["State"]["Running"]
+    capture(dm.MENU, "8", answer="Y\n")
     assert not dm.HOME.exists() and not dm.MENU.exists() and not dm.PROFILE.exists()
     assert not dm.inspect(dm.NAME)
     print("PASS uninstall")

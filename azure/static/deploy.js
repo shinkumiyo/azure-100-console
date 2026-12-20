@@ -655,8 +655,6 @@ document.addEventListener("DOMContentLoaded", function () {
             if (data.cached === false) {
                 statusEl.textContent = "本区暂无有效快照，请点击上方「同步本区机型与报价」读取机型、配额与价格。";
                 quotasEl.replaceChildren();
-                previewEl.textContent = statusEl.textContent;
-                offerRetry("同步本区机型与报价", () => checkBtn.click());
                 if (regionProgressEl) regionProgressEl.classList.add("d-none");
                 return;
             }
@@ -799,6 +797,7 @@ document.addEventListener("DOMContentLoaded", function () {
             }
         } catch (err) {
             if (version !== regionVersion) return;
+            checkedRegion = "";
             statusEl.textContent = "预检失败：" + (err.message || "请确认订阅权限或稍后重试");
             if (regionProg) regionProg.fail(err.message || "同步失败");
         } finally {
@@ -971,6 +970,7 @@ document.addEventListener("DOMContentLoaded", function () {
             form.querySelector('button[type="submit"]').disabled = true;
             clearQuote();
             previewEl.textContent = "请先完成当前区域预检。";
+            offerRetry("同步本区机型与报价", () => checkBtn.click());
             return;
         }
         field("summary").textContent = [locEl.value, sizeHiddenEl.value.replace("Standard_", ""), countEl.value + " 台"].join(" · ");
@@ -2061,7 +2061,7 @@ document.addEventListener("DOMContentLoaded", function () {
                         }
                     } else {
                         statusBadge.className = "badge text-bg-danger";
-                        updateBindingStrip("fail", "绑定核验：订阅「" + subNameText + "」部署未完成 · " + (sdata.auto_cleaned ? "已自动回收新建资源组与公网 IP" : "请核查下方清除残留按钮"));
+                        updateBindingStrip("fail", "绑定核验：订阅「" + subNameText + "」部署未完成 · " + (sdata.auto_cleaned ? "已自动回收新建资源组与公网 IP" : "请查看任务日志，并在实例管理中核对资源归属和费用"));
                         ipValSpan.textContent = sdata.error ? sdata.error.slice(0, 96) : "部署未完成";
                         hint.replaceChildren();
                         if (sdata.auto_cleaned) {

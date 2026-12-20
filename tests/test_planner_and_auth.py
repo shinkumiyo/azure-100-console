@@ -668,12 +668,14 @@ class AzureAuthAndFleetTests(unittest.TestCase):
         app_module.db.session.add(cred)
         app_module.db.session.commit()
 
-        with patch.object(app_module, "queue_operation"):
+        with patch.object(app_module, "queue_operation", return_value=42):
             res_ok = self.client.post(
                 f"/account/{cred.id}/vm/start",
                 data={"csrf_token": token, "resource_group": "rg1", "vm_name": "vm1", "next": "/fleet"},
             )
-            self.assertEqual(res_ok.headers["Location"], "/fleet")
+            self.assertEqual(res_ok.headers["Location"], f"/fleet#fleet-sub-{cred.id}")
+            with self.client.session_transaction() as state:
+                self.assertEqual(state["fleet_operation"], 42)
 
             res_bad = self.client.post(
                 f"/account/{cred.id}/vm/start",
