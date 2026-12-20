@@ -2326,3 +2326,22 @@ dialog.auth-panel::backdrop { background: #0a1b3280; }
 .sync-progress-fill.is-done { background:#10b981; animation:none; }
 .sync-progress-fill.is-cooldown { background:linear-gradient(90deg,#f59e0b,#d97706); animation:none; }
 .sync-progress-fill.is-error { background:#ef4444; animation:none; }
+
+.app-page-header > .app-actions,
+.fleet-account-header > .app-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+@media (max-width: 767px) {
+  .app-page-header > .app-actions .btn,
+  .fleet-account-header > .app-actions .btn {
+    flex: 1 1 8rem;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-height: 42px;
+  }
+  .app-page-header > .app-actions .sync-hero-btn { flex-basis: 11rem; }
+  .fleet-account-header > .app-actions { align-items: stretch; }
+}
