@@ -5,7 +5,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 repo=shinkumiyo/azure-100-console
 rev=ebdadf613abee98542ea6c943811717d5907904c
-checksum=d48ae9dd49d414e2fa6e32905dbaf695706bbbe0eaabe0ad3827045ad6f95a48
+checksum=5c1568fc3bcbfbc5ae9043db025afc2d8d138edfa8929bf9e308cb3a45921b6b
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -13,6 +13,10 @@ has() { command -v "$1" >/dev/null 2>&1; }
 native() {
     has bash || fail 'Bash is required for native installation. Try sh setup.sh docker.'
     has sha256sum || fail 'Install coreutils to verify the installer.'
+    if [ -n "${source_dir:-}" ]; then
+        AZ100_LOCAL_REV="$rev" bash "$source_dir/install.sh" "${1:-1}"
+        return
+    fi
     dir=$(mktemp -d /tmp/az100.XXXXXXXX)
     trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
     url="https://raw.githubusercontent.com/$repo/$rev/install.sh"
@@ -74,6 +78,10 @@ container() {
     fi
     docker info >/dev/null || fail 'Cannot reach local Docker Engine.'
     python3 -Ic 'import sys;sys.exit(sys.version_info < (3,8))' || fail 'Docker host management requires Python 3.8 or later.'
+    if [ -n "${source_dir:-}" ]; then
+        python3 -I "$source_dir/deploy/docker_manager.py" "${1:-install}" "$rev"
+        return
+    fi
     checkout=$(mktemp -d /tmp/az100-docker.XXXXXXXX)
     trap 'case "$checkout" in /tmp/az100-docker.????????) rm -rf -- "$checkout";; esac' EXIT
     git init -q "$checkout"
@@ -88,6 +96,16 @@ main() {
     if [ "$(id -u)" != 0 ]; then
         [ -f "$0" ] && has sudo || fail 'Run as root or use sudo sh setup.sh.'
         exec sudo sh "$0" "$@"
+    fi
+    source_dir=
+    if [ "${1:-}" = local ]; then
+        shift
+        source_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+        [ -f "$source_dir/deploy/console.py" ] && [ -f "$source_dir/azure/app.py" ] ||
+            fail '请在完整的项目目录运行。Extract the complete source archive first.'
+        (cd "$source_dir" && printf '%s  install.sh\n' "$checksum" | sha256sum -c -) ||
+            fail '安装文件校验失败，请重新下载 main 分支的完整压缩包。'
+        echo "使用本地安装包 · $(printf '%.10s' "$rev")"
     fi
     if [ "${1:-}" = upgrade ]; then
         umask 077
@@ -111,7 +129,7 @@ main() {
                 container
             fi ;;
         docker) container ;;
-        *) fail 'Usage: sh setup.sh [docker|upgrade]' ;;
+        *) fail 'Usage: sh setup.sh [local] [docker|upgrade]' ;;
     esac
 }
 

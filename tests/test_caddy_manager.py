@@ -25,10 +25,11 @@ class CaddyTests(unittest.TestCase):
         with patch.object(cm, "ROOT", self.stage), patch.object(cm, "configure") as configure, \
              patch.object(cm.sys, "argv", ["manager", "first-install"]), \
              patch.object(cm.runpy, "run_path", return_value={
-                 "access": unittest.mock.Mock(side_effect=[None, ("1", "Panel.example.org")]),
-                 "site": lambda mode, *a: __import__("contextlib").nullcontext(mode)}):
+                 "access_menu": lambda *args: None,
+                 "site": lambda mode, *a: __import__("contextlib").nullcontext(mode)}) as helpers:
             cm.main()
             configure.assert_not_called()
+            helpers.return_value["access_menu"] = lambda first, path, apply: apply("1", "Panel.example.org")
             cm.main()
             self.assertEqual(configure.call_args.args[1:], ("1", "panel.example.org"))
 

@@ -199,8 +199,9 @@ def configure(stage, mode, host):
             replace(SERVICE, SERVICE_TEXT.encode(), 0o644)
             run("systemctl", "daemon-reload")
             run("systemctl", "enable", "--now", UNIT)
-            print("Caddy 正在申请证书并验证 HTTPS，最多等待约 2 分钟。", flush=True)
+            print("已启动面板专用 Caddy。")
         if host:
+            print("正在验证域名证书和 HTTPS 入口，最多等待约 2 分钟。", flush=True)
             ready(host, True)
     except BaseException:
         print("配置失败，正在恢复原入口和服务。", file=sys.stderr)
@@ -242,14 +243,12 @@ def main():
         with helper["site"]("remove", "", caddyfile, ROOT):
             remove_service(purge=True)
         return
-    choice = helper["access"](sys.argv[1:] == ["first-install"])
-    if not choice:
-        return
-    mode, value = choice
-    host = domain(value) if value else ""
-    with tempfile.TemporaryDirectory(dir=ROOT) as temp:
-        with helper["site"](mode, host, caddyfile, ROOT) as selected:
-            configure(Path(temp), selected, host)
+    def apply(mode, value):
+        host = domain(value) if value else ""
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            with helper["site"](mode, host, caddyfile, ROOT) as selected:
+                configure(Path(temp), selected, host)
+    helper["access_menu"](sys.argv[1:] == ["first-install"], ENV, apply)
 
 
 if __name__ == "__main__":

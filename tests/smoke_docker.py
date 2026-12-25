@@ -28,7 +28,7 @@ def check():
     login = verify(reset, entry)
     with patch("builtins.input", return_value="y"):
         dm.menu(["7"])
-    dm.upgrade(ROOT, rev)
+    capture("sh", "setup.sh", "local", "upgrade")
     assert dm.config()["AZURE_MANAGER_ENTRY"] == entry
     verify("", entry, login)
     print("PASS restart, IP unlock, upgrade")
@@ -43,7 +43,7 @@ def check():
     assert "AZURE_MANAGER_BIND" not in dm.config()
     assert dm.owned(dm.PROXY, dm.PROXY)["State"]["Running"]
     assert dm.config()["AZURE_MANAGER_ENTRY"] == entry
-    print("PASS actual Caddy container, local TLS, existing proxy and SSH modes")
+    print("PASS actual Caddy container, local TLS, HTTPS and public HTTP bindings")
     assert "安全与登录管理" in capture(dm.MENU, answer="6\n1\n2\n0\n0\n")
     capture(dm.MENU, "8", answer="\n")
     assert dm.owned(dm.NAME, dm.NAME)["State"]["Running"]

@@ -1,4 +1,4 @@
-"""One release selector for the native and Docker menus. No GitHub credentials required."""
+"""One release selector for the native and Docker menus. Private repositories require Git read access."""
 import hashlib
 import os
 from pathlib import Path
@@ -54,7 +54,7 @@ def update(directory, apply):
         try:
             rev = select(src, current)
         except (OSError, subprocess.SubprocessError) as exc:
-            raise RuntimeError("未能获取或验证 GitHub 发布版本，当前面板未更改。") from exc
+            raise RuntimeError("未能下载或验证版本，当前面板未更改。私有仓库需要 Git 读取权限，也可下载 main 分支 ZIP，解压后运行 sh setup.sh local upgrade。") from exc
         if rev:
             apply(src, rev)
 

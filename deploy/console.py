@@ -4,7 +4,6 @@ import ipaddress
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,6 +45,8 @@ def show(path):
     if not base:
         if cfg.get("AZURE_MANAGER_BIND") != "0.0.0.0:7777":
             print("仅限本机访问。选择 5 配置 HTTPS，或选择 5 → 3 开启公网 HTTP。")
+            if sys.stdin.isatty():
+                return
             base = "http://127.0.0.1:7777"
         else:
             print("高风险 · HTTP 会明文传输密码和会话。请限制 7777 来源并尽快配置 HTTPS。")
@@ -88,21 +89,43 @@ def access(first=False):
     print("\n  1  自动 HTTPS · Caddy\n  2  手动反代 · 已有网站\n  3  公网 HTTP · IP:7777（高风险）\n  0  " +
           ("暂不开放，仅限本机" if first else "返回上一级"))
     choice = input("  请选择 [0-3] > ").strip()
-    if choice in ("", "0"):
+    if choice == "0" or (first and not choice):
         return None
     if choice == "3":
         print("将停用面板 HTTPS 并监听所有 IPv4 接口。密码、订阅凭据和会话可能被截获。")
         print("请先解绑 Passkey，移除手动反代，并在防火墙中将 TCP 7777 限制为自己的 IP。")
         if input("确认启用公网 HTTP？[y/N] > ").strip().lower() == "y":
             return ("3", "")
-        return None
+        return False
     if choice not in ("1", "2"):
         raise ValueError("请选择 0 到 3")
     print("更换域名前请先解绑 Passkey。请确保域名已解析，TCP 80、443 可用。")
     if choice == "2":
         print("请先在本机代理配置 HTTPS → http://127.0.0.1:7777，保留 Host 并覆盖 X-Forwarded-Proto 和 X-Forwarded-For。")
     host = input("  面板域名（0 返回） > ").strip()
-    return (choice, host) if host not in ("", "0") else None
+    return (choice, host) if host not in ("", "0") else False
+
+
+def access_menu(first, path, apply):
+    interactive = sys.stdin.isatty() and not first
+    while True:
+        try:
+            choice = access(first)
+            if choice is None:
+                return
+            if choice:
+                apply(*choice)
+                if not first:
+                    show(path)
+            else:
+                print("已取消，访问方式未更改。")
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
+            if not interactive:
+                raise
+            print("配置未完成。", exc)
+            print("请检查代理和证书。选 0 返回主菜单，再选 3 核对当前入口。")
+        if not interactive:
+            return
 
 
 def put(data, expected):
@@ -153,10 +176,16 @@ def site(mode, host, template, root):
     backup.write_bytes(before)
     backup.chmod(0o600)
     print("已备份", backup)
+    # Validate as the service user before replacing the live file.
+    user = output("systemctl", "show", "caddy.service", "-p", "User", "--value")
+    cmd = ["caddy", "validate", "--config", "-", "--adapter", "caddyfile"]
+    if user and user != "root":
+        cmd = ["runuser", "-u", user, "--"] + cmd
+    result = subprocess.run(cmd, input=after, cwd=CADDY.parent, capture_output=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError("Caddy 校验失败，已保留原配置。请检查域名是否重复及导入文件权限。")
     put(after, before)
     try:
-        subprocess.run(["caddy", "validate", "--config", str(CADDY), "--adapter", "caddyfile"],
-                       check=True, capture_output=True, timeout=30)
         subprocess.run(["systemctl", "reload", "caddy.service"], check=True, timeout=45)
         if block:
             marker.write_text(block)
@@ -175,16 +204,24 @@ def site(mode, host, template, root):
 
 def security():
     while True:
-        print("\n  安全与登录管理\n  1  最近登录记录\n  2  已封禁的 IP\n  3  解封指定 IP\n  4  解封全部 IP\n  5  更换安全入口\n  0  返回上一级")
+        print("\n  安全与登录管理  ·  IP 解封不影响账号限制\n  1  最近登录记录\n  2  已封禁的 IP\n  3  解封指定 IP\n  4  解封全部 IP\n  5  更换安全入口\n  0  返回上一级")
         action = input("  请选择 [0-5] > ").strip()
         if action == "0":
             return
+        if action not in ("1", "2", "3", "4", "5"):
+            print("请输入 0 到 5。")
+            continue
         if action == "3":
             address = input("IP 地址（0 返回） > ").strip()
             if address not in ("", "0"):
-                subprocess.run([MENU, "6", address])
+                try:
+                    subprocess.run([MENU, "6", str(ipaddress.ip_address(address))])
+                except ValueError:
+                    print("请输入完整的 IPv4 或 IPv6 地址。")
         elif action in ("1", "2", "4", "5"):
-            if action in ("4", "5") and input("确认执行？[y/N] > ").strip().lower() != "y":
+            prompt = {"4": "解除所有当前 IP 封禁", "5": "更换入口并重启面板，旧链接将失效，请先等待任务完成"}
+            if action in prompt and input(prompt[action] + "，确认？[y/N] > ").strip().lower() != "y":
+                print("已取消。")
                 continue
             subprocess.run([MENU, "security", action])
 
@@ -217,7 +254,9 @@ def dashboard(docker):
         if choice == "6":
             security()
         elif choice in list("1234578"):
-            subprocess.run([MENU, choice])
+            result = subprocess.run([MENU, choice])
+            if result.returncode == 0 and choice == "2" and Path(MENU).exists():
+                os.execv(MENU, [MENU])
         else:
             print("请输入 0 到 8。")
 

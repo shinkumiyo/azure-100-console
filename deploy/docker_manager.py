@@ -82,12 +82,11 @@ def show(local=False):
 
 def setup_access(first=False):
     ui = helper()
-    choice = ui["access"](first)
-    if choice:
-        mode, value = choice
+    def apply(mode, value):
         host = domain(value) if value else ""
         with ui["site"](mode, host, caddyfile, HOME) as selected:
             configure(selected, host)
+    ui["access_menu"](first, ENV, apply)
 
 
 def domain(value):
@@ -276,8 +275,8 @@ def configure(mode, value):
                    "--network", "host", "--restart", "unless-stopped", "-v", bind,
                    "-v", str(HOME / "certs") + ":/data:z", "-v", str(HOME / "config") + ":/config:z",
                    CADDY, capture=True)
-            print("正在验证证书和 HTTPS 入口，请稍候…")
         if host:
+            print("正在验证域名证书和 HTTPS 入口，最多等待约 2 分钟。", flush=True)
             ready(host, True)
     except BaseException:
         print("配置未完成，正在恢复此前的访问方式。")
@@ -381,7 +380,6 @@ def menu(args):
             print("已取消重置。")
     elif choice == "5":
         setup_access()
-        show()
     elif choice == "security":
         if args[1] == "5":
             old = ENV.read_text()

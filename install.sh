@@ -90,8 +90,8 @@ rollback_release() {
     trap - ERR
     echo '升级失败，尝试切回原程序。数据库变更不会自动撤销。' >&2
     systemctl stop "$unit" || true
-    ln -s "$previous" "$root/.rollback-$"
-    mv -Tf "$root/.rollback-$" "$root/current"
+    ln -s "$previous" "$root/.rollback-$$"
+    mv -Tf "$root/.rollback-$$" "$root/current"
     systemctl daemon-reload
     systemctl start "$unit"
     exit 1
@@ -126,7 +126,9 @@ install_release() {
         umask 022
         chmod 755 "$release"
         install -m 0644 "$src/deploy/caddy_manager.py" "$src/deploy/console.py" "$src/deploy/upgrade.py" "$release/"
-        if [[ -d "$src/.git" ]]; then
+        if [[ ${AZ100_LOCAL_REV:-} =~ ^[0-9a-f]{40}$ ]]; then
+            printf '%s\n' "$AZ100_LOCAL_REV" > "$release/REVISION"
+        elif [[ -d "$src/.git" ]]; then
             git -C "$src" rev-parse HEAD > "$release/REVISION"
         fi
         mkdir "$release/azure"
@@ -169,7 +171,7 @@ install_release() {
     install -Dm 0644 "$src/deploy/nginx-location.conf" /etc/nginx/snippets/azure-manager.conf
     install -m 0700 "$src/install.sh" /usr/local/sbin/az100
     install -m 0644 "$src/deploy/az100-menu.sh" /etc/profile.d/az100-menu.sh
-    echo '[5/5] 启动面板并检查服务'
+    echo '[5/5] 启动面板并检查安全入口'
     systemctl daemon-reload
     if [[ $action == 1 ]]; then cli bootstrap-admin; fi
     systemctl enable --now "$unit"
@@ -179,16 +181,16 @@ install_release() {
     fi
     trap - ERR
     if [[ $action == 2 ]]; then
-        echo '面板升级完成。'
+        echo '面板升级完成。输入 az 打开菜单，选择 3 查看入口。'
         return
     fi
-    if [[ $action == 1 && -t 0 ]]; then
+    if [[ $action == 1 && -t 0 ]]; then  # Ask only in a terminal.
         if ! "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" first-install; then
             echo '面板已安装，HTTPS 配置未完成。' >&2
         fi
     fi
     show_link
-    echo '重新登录 SSH 后输入 az 打开管理菜单。当前终端可直接运行 /usr/local/sbin/az100'
+    echo '安装完成。当前终端输入 /usr/local/sbin/az100 打开菜单，重新登录后可直接输入 az。'
 }
 uninstall_panel() {
     lock_release
@@ -224,8 +226,6 @@ configure_https() {
     lock_release
     load_config
     "$root/.venv/bin/python" -I "$root/current/caddy_manager.py"
-    unset AZURE_MANAGER_ORIGIN
-    show_link
 }
 if [[ -z ${1:-} ]]; then
     if [[ -f $conf ]]; then

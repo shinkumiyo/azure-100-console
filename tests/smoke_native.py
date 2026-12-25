@@ -24,7 +24,7 @@ def check():
     login = verify(output, entry)
     capture(menu, "6", "192.0.2.10")
     capture(menu, "7", answer="Y\n")
-    capture("bash", "install.sh", "2")
+    capture("sh", "setup.sh", "local", "upgrade")
     assert not Path("/var/backups/azure-manager").exists()
     verify("", entry, login)
     capture(menu, "8", answer="\n")
