@@ -282,6 +282,20 @@ class SecurityHardeningTests(unittest.TestCase):
     # --- Audit fixes ---
 
     @patch("admin_security.factor_management_ready", new=lambda origin: True)
+    def test_passkey_registration_prefers_resident_key(self):
+        from fido2.server import Fido2Server
+        from fido2.webauthn import PublicKeyCredentialRpEntity
+        self.assertEqual(self.login().status_code, 302)
+        test_server = Fido2Server(PublicKeyCredentialRpEntity(id="panel.example.test", name="Azure 100 Console"))
+        with patch.object(app_module, "webauthn_server", test_server):
+            resp = self.client.post("/security/factor", json={"action": "passkey", "password": self.pw},
+                                    headers={"X-CSRFToken": self.csrf()})
+        self.assertEqual(resp.status_code, 200)
+        sel = resp.get_json()["publicKey"]["authenticatorSelection"]
+        self.assertEqual(sel["residentKey"], "preferred")
+        self.assertEqual(sel["userVerification"], "required")
+
+    @patch("admin_security.factor_management_ready", new=lambda origin: True)
     def test_confirm_totp_keeps_qr_on_bad_code_and_accepts_adjacent_window(self):
         self.assertEqual(self.login().status_code, 302)
         setup = self.client.post("/security/factor", json={"action": "totp", "password": self.pw},

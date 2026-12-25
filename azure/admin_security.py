@@ -16,7 +16,8 @@ import qrcode
 import qrcode.image.svg
 from fido2.server import Fido2Server
 from fido2.webauthn import (AttestedCredentialData, PublicKeyCredentialRpEntity,
-                            PublicKeyCredentialUserEntity, UserVerificationRequirement)
+                            PublicKeyCredentialUserEntity, ResidentKeyRequirement,
+                            UserVerificationRequirement)
 from flask import abort, g, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
@@ -383,18 +384,19 @@ def install(panel):
                 return jsonify(error="验证码不正确，请确认手机时间准确后重试（二维码仍有效）。"), 403
             challenge("totp", current_user, consume=True)
             p.otp, p.last_step = cipher.encrypt(secret), matched
-        elif not server:
+        elif not getattr(panel, "webauthn_server", None):
             return jsonify(error="请先配置 HTTPS 和固定域名"), 400
         elif action == "passkey":
-            options, state = server.register_begin(
+            options, state = panel.webauthn_server.register_begin(
                 PublicKeyCredentialUserEntity(id=secrets.token_bytes(32), name=current_user.username, display_name=current_user.username),
+                resident_key_requirement=ResidentKeyRequirement.PREFERRED,
                 user_verification=UserVerificationRequirement.REQUIRED)
             challenge("register", current_user, state)
             return jsonify(dict(options))
         else:
             state = challenge("register", current_user)
             try:
-                auth = server.register_complete(state, data["credential"])
+                auth = panel.webauthn_server.register_complete(state, data["credential"])
                 p.passkey, p.counter = bytes(auth.credential_data), auth.counter
             except (ValueError, TypeError, KeyError, AttributeError):
                 return jsonify(error="Passkey 注册失败"), 400
