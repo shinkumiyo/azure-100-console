@@ -1,0 +1,33 @@
+[Unit]
+Description=Azure 100 Console Isolated Azure Executor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=azure-exec
+Group=azure-exec
+RuntimeDirectory=azure-executor
+RuntimeDirectoryMode=0700
+WorkingDirectory=/var/lib/azure-exec
+Environment=PYTHONPATH=/opt/azure-manager/azure
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=AZURE_MANAGER_DATABASE_URI=sqlite:////var/lib/azure-exec/database.db
+Environment=AZURE_MANAGER_EXECUTOR_SOCKET=/run/azure-executor/exec.sock
+EnvironmentFile=/etc/azure-executor.env
+UMask=0077
+ExecStart=/opt/azure-manager/.venv/bin/python /opt/azure-manager/azure/executor_service.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/azure-exec /run/azure-executor
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target

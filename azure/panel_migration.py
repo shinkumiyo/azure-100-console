@@ -136,8 +136,15 @@ def install(panel):
             flash(message)
             return redirect(url_for("system_settings", tab="storage"))
         password = request.form.get("current_password", "")
-        if not panel.reauthenticate(password, request.form.get("otp", "").strip()):
-            return back("管理员密码或验证码错误")
+        grant_token = request.form.get("grant_token", "").strip()
+        auth_action = "export_backup" if action == "create" else "change_security"
+        if not panel.reauthenticate(
+            password, request.form.get("otp", "").strip(),
+            action=auth_action, resource=f"backup:{action}",
+            params={"file": request.form.get("file", "")} if action != "create" else {},
+            grant_token=grant_token,
+        ):
+            return back("身份验证失败，请核对当前验证方式")
         if not archive.LOCK.acquire(blocking=False):
             return back("正在处理备份，请稍后重试")
         try:
@@ -199,8 +206,13 @@ def install(panel):
                 ticket = session.pop("migration_preview", {})
                 if ticket.get("digest") != digest or ticket.get("until", 0) < time.time():
                     return jsonify(error="请重新预览备份"), 403
-                if not panel.reauthenticate(request.form.get("current_password", ""), request.form.get("otp", "")):
-                    return jsonify(error="管理员密码或验证码错误"), 403
+                if not panel.reauthenticate(
+                    request.form.get("current_password", ""), request.form.get("otp", "").strip(),
+                    action="restore_backup", resource="migration",
+                    params={"digest": digest},
+                    grant_token=request.form.get("grant_token", "").strip(),
+                ):
+                    return jsonify(error="身份验证失败，请核对当前验证方式"), 403
             info = unpack(panel, raw, request.form.get("backup_password", ""))
             if action == "restore":
                 db.session.rollback()

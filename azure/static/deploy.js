@@ -1880,12 +1880,51 @@ document.addEventListener("DOMContentLoaded", function () {
                 reveal.type = "button";
                 reveal.className = "btn btn-sm btn-outline-secondary";
                 reveal.textContent = "验证后查看";
-                reveal.addEventListener("click", () => {
+                reveal.addEventListener("click", async () => {
+                    const mode = form.dataset.authMode || "none";
+                    if (mode === "passkey" && window.AzureSecurity) {
+                        reveal.disabled = true;
+                        try {
+                            const subId = form.elements.expected_subscription ? form.elements.expected_subscription.value : "";
+                            const token = await window.AzureSecurity.promptAuth({
+                                action: "view_receipt",
+                                credential_id: Number(form.dataset.credentialId || 0),
+                                subscription_id: subId,
+                                resource: "receipt:" + r.log_id,
+                                params: { subscription_id: subId },
+                                mode: "passkey",
+                                needPassword: false,
+                                needOtp: false
+                            });
+                            const data = new FormData();
+                            data.set("expected_subscription", subId);
+                            data.set("grant_token", token);
+                            const response = await fetch("/account/" + form.dataset.credentialId + "/receipt/" + r.log_id + "/password", {
+                                method: "POST", headers: { "X-CSRFToken": csrfHeader, "Accept": "application/json" }, body: data
+                            });
+                            const result = await readPanelJson(response);
+                            if (!response.ok || !result.password) throw new Error(result.error || "凭条不可用");
+                            const copy = makeCopyBtn("复制密码", result.password);
+                            pwVal.textContent = result.password;
+                            reveal.replaceWith(copy);
+                            setTimeout(() => {
+                                pwVal.textContent = "已加密保存";
+                                copy.replaceWith(reveal);
+                            }, 30000);
+                        } catch (error) {
+                            if (previewEl) previewEl.textContent = error.message || "验证未完成";
+                        } finally {
+                            reveal.disabled = false;
+                        }
+                        return;
+                    }
                     const dialog = document.createElement("dialog");
                     dialog.className = "auth-panel border-0";
                     dialog.innerHTML = '<form><h2 class="h6">验证管理员身份</h2>' +
                         '<input class="form-control my-2" type="password" name="password" placeholder="管理员密码" required autocomplete="current-password">' +
-                        '<input class="form-control mb-2" name="otp" inputmode="numeric" autocomplete="one-time-code" placeholder="动态码（已启用 2FA 时填写）">' +
+                        (mode === "totp"
+                            ? '<input class="form-control mb-2" name="otp" inputmode="numeric" pattern="[0-9]{6}" required autocomplete="one-time-code" placeholder="6 位验证器动态码">'
+                            : '') +
                         '<p role="status"></p><button class="btn btn-primary">查看 30 秒</button> ' +
                         '<button type="button" class="btn btn-light">取消</button></form>';
                     document.body.append(dialog);
@@ -2148,6 +2187,12 @@ document.addEventListener("DOMContentLoaded", function () {
         if (activeQuote.incomplete && !window.confirm(document.documentElement.lang.startsWith("en")
             ? "Some prices or resources are missing. Actual charges may exceed this estimate. Continue?"
             : "单价或资源清单不完整，实际费用可能高于估算。继续创建吗？")) return;
+        const hpThreshold = Number(form.dataset.highPriceThreshold || 50);
+        const estNumMatch = String(activeQuote.total || "").replace(/,/g, "").match(/([0-9]+(?:\.[0-9]+)?)/);
+        const estMonthly = estNumMatch ? Number(estNumMatch[1]) : 0;
+        if (hpThreshold > 0 && estMonthly >= hpThreshold && !window.confirm(document.documentElement.lang.startsWith("en")
+            ? ("High-price estimate (" + activeQuote.total + ") meets or exceeds your threshold (" + hpThreshold.toFixed(2) + "/mo). Continue?")
+            : ("高价机型提醒：预估月费（" + activeQuote.total + "）已达到或超过阈值（" + hpThreshold.toFixed(2) + "/月）。确认继续创建吗？"))) return;
         submitting = true;
         if (quoteMonthlyHiddenEl) quoteMonthlyHiddenEl.value = activeQuote.total;
         if (balanceAfterHiddenEl) balanceAfterHiddenEl.value = activeQuote.balance;
@@ -2158,16 +2203,44 @@ document.addEventListener("DOMContentLoaded", function () {
             submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>正在提交开机任务…';
         }
         try {
-            const res = await fetch(form.action, {
+            let formData = new FormData(form);
+            let res = await fetch(form.action, {
                 method: "POST",
                 headers: {
                     "Accept": "application/json",
                     "X-Requested-With": "fetch",
                     "X-CSRFToken": csrfHeader
                 },
-                body: new FormData(form)
+                body: formData
             });
-            const data = await readPanelJson(res);
+            let data = await readPanelJson(res);
+            if (res.status === 403 && data.auth_required && window.AzureSecurity) {
+                const subId = form.elements.expected_subscription ? form.elements.expected_subscription.value : "";
+                const mode = data.auth_mode || "none";
+                const grantParams = (data.grant_params && typeof data.grant_params === "object") ? data.grant_params : {};
+                const token = await window.AzureSecurity.promptAuth({
+                    action: "create_vm",
+                    credential_id: Number(form.dataset.credentialId || 0),
+                    subscription_id: subId,
+                    resource: "vm_create",
+                    params: grantParams,
+                    mode,
+                    needPassword: mode === "none",
+                    needOtp: mode === "totp"
+                });
+                formData = new FormData(form);
+                formData.set("grant_token", token);
+                res = await fetch(form.action, {
+                    method: "POST",
+                    headers: {
+                        "Accept": "application/json",
+                        "X-Requested-With": "fetch",
+                        "X-CSRFToken": csrfHeader
+                    },
+                    body: formData
+                });
+                data = await readPanelJson(res);
+            }
             if (!res.ok || !data.ok) {
                 if (Array.isArray(data.partial_receipts) && data.partial_receipts.length) {
                     renderBankReceipts(data.partial_receipts, data.logs_url, data.vms_url, { animatePrint: true });

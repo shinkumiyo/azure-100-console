@@ -16,7 +16,7 @@
         const valid = {
             length: [...raw].length >= 12 && [...raw].length <= 256 && [...value].length >= 12 &&
                 !/[\p{C}\p{Z}]/u.test(value.replaceAll(" ", "")),
-            types: [/\p{Uppercase}/u, /\p{Lowercase}/u, /\p{Nd}/u, /[\p{P}\p{S}]/u].filter(r => r.test(value)).length >= 3,
+            types: !/^\p{Nd}+$/u.test(value) && [/\p{Lu}/u, /\p{Ll}/u, /\p{Nd}/u, /[\p{P}\p{S}]/u].filter(r => r.test(value)).length >= 3,
             unique: new Set(value).size >= 6 && !(value + value).slice(1, -1).includes(value)
         };
         let reason = "";

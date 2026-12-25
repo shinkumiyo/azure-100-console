@@ -121,9 +121,9 @@
     el("otp-confirm")?.addEventListener("submit", e => {
         e.preventDefault();
         run(e.submitter, async () => {
-            const code = el("otp-code").value;
-            clearSetup();
+            const code = el("otp-code").value.trim();
             await post("confirm-totp", {code});
+            clearSetup();
             location.replace(successPage);
         });
     });

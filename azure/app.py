@@ -8,8 +8,18 @@ import hashlib
 import sys
 import ipaddress
 import admin_security
+import executor_service
+import migrations
 import panel_backup
 import panel_migration
+import security_policy
+from task_helpers import (
+    capacity_miss_reason as _capacity_miss_reason,
+    extract_ips_from_detail as _extract_ips_from_detail,
+    redact_task_tree,
+    safe_task_text,
+    troubleshoot_hints as _troubleshoot_hints,
+)
 from pathlib import Path
 from flask import g, has_app_context
 import string
@@ -112,7 +122,7 @@ MIN_VM_CACHE_DAYS = 1
 MAX_VM_CACHE_DAYS = 30
 SECONDS_PER_DAY = 24 * 60 * 60
 MAX_REQUEST_BYTES = 256 * 1024
-SESSION_LIFETIME_HOURS = 8
+SESSION_LIFETIME_HOURS = 168
 LOGIN_IP_FAILURE_LIMIT = 5
 LOGIN_IP_WINDOW_SECONDS = 5 * 60
 LOGIN_ACCOUNT_FAILURE_LIMIT = 10
@@ -439,21 +449,6 @@ class User(db.Model, UserMixin):
         )
 
 
-def safe_task_text(value):
-    # Legacy task summaries embedded a generated login before the IP / zone suffix.
-    if not isinstance(value, str):
-        return value
-    return re.sub(r"VM 登录凭据：用户名 [^，\n]*，密码 [^（\s]*", "VM 已创建，登录信息请查看凭条", value)
-
-
-def redact_task_tree(value):
-    if isinstance(value, dict):
-        return {k: redact_task_tree(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [redact_task_tree(v) for v in value]
-    return safe_task_text(value)
-
-
 class OperationLog(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     credential_id = db.Column(db.Integer, nullable=True)
@@ -493,6 +488,11 @@ class AdminSession(db.Model):
     digest = db.Column(db.String(64), primary_key=True)
     user_id = db.Column(db.Integer, nullable=False, index=True)
     expires_at = db.Column(db.DateTime, nullable=False)
+    ip_address = db.Column(db.String(45), nullable=False, default="")
+    user_agent = db.Column(db.String(255), nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=True, default=datetime.utcnow)
+    last_seen_at = db.Column(db.DateTime, nullable=True, default=datetime.utcnow)
+    revoked_at = db.Column(db.DateTime, nullable=True)
 
 
 class LoginAudit(db.Model):
@@ -554,184 +554,35 @@ def _sqlite_file_path_from_uri(uri):
 
 
 def migrate_credential_secrets():
-    encrypted_values_present = False
-    try:
-        for credential in Credential.query.yield_per(50):
-            if credential_cipher.is_encrypted(credential.client_secret):
-                encrypted_values_present = True
-                credential.get_client_secret()
-            else:
-                credential.set_client_secret(credential.client_secret)
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
-        if master_key_source == "generated" and encrypted_values_present and generated_key_path:
-            generated_key_path.unlink(missing_ok=True)
-        raise
+    return migrations.migrate_credential_secrets(sys.modules[__name__])
 
 
 def migrate_credential_updated_at():
-    inspector = inspect(db.engine)
-    columns = {column["name"] for column in inspector.get_columns(Credential.__tablename__)}
-    if "updated_at" in columns:
-        return
-
-    with db.engine.begin() as connection:
-        if db.engine.dialect.name in {"sqlite", "mysql"}:
-            connection.execute(text("ALTER TABLE credential ADD COLUMN updated_at DATETIME"))
-        else:
-            connection.execute(text("ALTER TABLE credential ADD COLUMN updated_at TIMESTAMP"))
-        connection.execute(text(
-            "UPDATE credential SET updated_at = CURRENT_TIMESTAMP WHERE updated_at IS NULL"
-        ))
+    return migrations.migrate_credential_updated_at(sys.modules[__name__])
 
 
 def migrate_credential_cost_api_status():
-    inspector = inspect(db.engine)
-    columns = {column["name"] for column in inspector.get_columns(Credential.__tablename__)}
-    if "cost_api_status" in columns:
-        return
-
-    with db.engine.begin() as connection:
-        connection.execute(text(
-            "ALTER TABLE credential ADD COLUMN cost_api_status VARCHAR(20)"
-        ))
+    return migrations.migrate_credential_cost_api_status(sys.modules[__name__])
 
 
 def migrate_credential_auth_type():
-    inspector = inspect(db.engine)
-    columns = {column["name"] for column in inspector.get_columns(Credential.__tablename__)}
-    if "auth_type" not in columns:
-        with db.engine.begin() as connection:
-            connection.execute(text(
-                "ALTER TABLE credential ADD COLUMN auth_type VARCHAR(32)"
-            ))
-    with db.engine.begin() as connection:
-        connection.execute(text(
-            "UPDATE credential SET auth_type = 'service_principal' WHERE auth_type IS NULL OR auth_type = ''"
-        ))
-
-
-def migrate_subscription_plan_allowed_locations():
-    inspector = inspect(db.engine)
-    if SubscriptionPlan.__tablename__ not in inspector.get_table_names():
-        return
-    columns = {column["name"] for column in inspector.get_columns(SubscriptionPlan.__tablename__)}
-    if "balance_confirmed" not in columns:
-        with db.engine.begin() as connection:
-            connection.execute(text("ALTER TABLE subscription_plan ADD COLUMN balance_confirmed BOOLEAN NOT NULL DEFAULT FALSE"))
-    if "free_until" not in columns:
-        with db.engine.begin() as connection:
-            connection.execute(text("ALTER TABLE subscription_plan ADD COLUMN free_until VARCHAR(16) NOT NULL DEFAULT ''"))
-    if "credit_effective_date" not in columns:
-        with db.engine.begin() as connection:
-            connection.execute(text("ALTER TABLE subscription_plan ADD COLUMN credit_effective_date VARCHAR(16) NOT NULL DEFAULT ''"))
-    if "grant_history_note" not in columns:
-        with db.engine.begin() as connection:
-            connection.execute(text("ALTER TABLE subscription_plan ADD COLUMN grant_history_note VARCHAR(64) NOT NULL DEFAULT ''"))
-    if "allowed_locations" not in columns:
-        with db.engine.begin() as connection:
-            connection.execute(text(
-                "ALTER TABLE subscription_plan ADD COLUMN allowed_locations TEXT"
-            ))
-    if "safety_reserve" not in columns:
-        with db.engine.begin() as connection:
-            connection.execute(text(
-                "ALTER TABLE subscription_plan ADD COLUMN safety_reserve FLOAT"
-            ))
-    if "currency" not in columns:
-        with db.engine.begin() as connection:
-            connection.execute(text(
-                "ALTER TABLE subscription_plan ADD COLUMN currency VARCHAR(8) NOT NULL DEFAULT 'USD'"
-            ))
-    with db.engine.begin() as connection:
-        connection.execute(text(
-            "UPDATE subscription_plan SET allowed_locations = '' WHERE allowed_locations IS NULL"
-        ))
-        connection.execute(text(
-            "UPDATE subscription_plan SET safety_reserve = 5.0 WHERE safety_reserve IS NULL"
-        ))
-        connection.execute(text(
-            "UPDATE subscription_plan SET currency = 'USD' WHERE currency IS NULL OR currency = ''"
-        ))
-    # Backfill non-USD currency from already-cached Azure Cost Management / Consumption snapshots
-    for plan in SubscriptionPlan.query.filter_by(currency="USD").all():
-        if getattr(plan, "grant_history_note", ""):
-            continue
-        cache_row = ApiCache.query.get(f"cost:{plan.credential_id}")
-        if not cache_row or not cache_row.payload_json:
-            continue
-        try:
-            cached_payload = json.loads(cache_row.payload_json)
-        except Exception:
-            continue
-        bill_curr = str(cached_payload.get("currency") or "").strip().upper()
-        if len(bill_curr) == 3 and bill_curr.isalpha() and bill_curr != "USD":
-            apply_plan_currency(plan, bill_curr)
-    if db.session.dirty:
-        db.session.commit()
+    return migrations.migrate_credential_auth_type(sys.modules[__name__])
 
 
 def migrate_user_timezone():
-    inspector = inspect(db.engine)
-    columns = {column["name"] for column in inspector.get_columns(User.__tablename__)}
-    if "timezone" not in columns:
-        with db.engine.begin() as connection:
-            connection.execute(text(
-                "ALTER TABLE user ADD COLUMN timezone VARCHAR(64)"
-            ))
-    with db.engine.begin() as connection:
-        connection.execute(
-            text("UPDATE user SET timezone = :timezone WHERE timezone IS NULL OR timezone = ''"),
-            {"timezone": DEFAULT_TIMEZONE},
-        )
+    return migrations.migrate_user_timezone(sys.modules[__name__])
 
 
 def migrate_user_default_vm_script():
-    inspector = inspect(db.engine)
-    columns = {column["name"] for column in inspector.get_columns(User.__tablename__)}
-    if "default_vm_script" in columns:
-        return
-
-    with db.engine.begin() as connection:
-        connection.execute(text(
-            "ALTER TABLE user ADD COLUMN default_vm_script TEXT"
-        ))
+    return migrations.migrate_user_default_vm_script(sys.modules[__name__])
 
 
 def migrate_user_vm_cache_days():
-    inspector = inspect(db.engine)
-    columns = {column["name"] for column in inspector.get_columns(User.__tablename__)}
-    if "vm_cache_days" not in columns:
-        with db.engine.begin() as connection:
-            connection.execute(text(
-                "ALTER TABLE user ADD COLUMN vm_cache_days INTEGER"
-            ))
-    with db.engine.begin() as connection:
-        connection.execute(
-            text(
-                "UPDATE user SET vm_cache_days = :cache_days "
-                "WHERE vm_cache_days IS NULL "
-                "OR vm_cache_days < :minimum "
-                "OR vm_cache_days > :maximum"
-            ),
-            {
-                "cache_days": DEFAULT_VM_CACHE_DAYS,
-                "minimum": MIN_VM_CACHE_DAYS,
-                "maximum": MAX_VM_CACHE_DAYS,
-            },
-        )
+    return migrations.migrate_user_vm_cache_days(sys.modules[__name__])
 
 
 def mark_interrupted_operations():
-    now = datetime.utcnow()
-    stale_operations = OperationLog.query.filter(OperationLog.status.in_(ACTIVE_TASK_STATUSES)).all()
-    for operation_log in stale_operations:
-        operation_log.status = "中断"
-        operation_log.detail = "应用重启，任务执行结果未知，请检查 Azure 中的实际状态"
-        operation_log.finished_at = now
-    if stale_operations:
-        db.session.commit()
+    return migrations.mark_interrupted_operations(sys.modules[__name__])
 
 
 def _json_default(value):
@@ -841,6 +692,7 @@ def _planner_l2_save(key, payload):
 def ensure_database_schema():
     with app.app_context():
         db.create_all()
+        ensure_security_policy_schema()
         security_columns = {c["name"] for c in inspect(db.engine).get_columns("security_profile")}
         if "setup_pending" not in security_columns:
             with db.engine.begin() as connection:
@@ -848,14 +700,7 @@ def ensure_database_schema():
         if "must_rename" not in security_columns:
             with db.engine.begin() as connection:
                 connection.execute(text("ALTER TABLE security_profile ADD COLUMN must_rename BOOLEAN NOT NULL DEFAULT FALSE"))
-        migrate_credential_updated_at()
-        migrate_credential_cost_api_status()
-        migrate_credential_auth_type()
-        migrate_subscription_plan_allowed_locations()
-        migrate_user_timezone()
-        migrate_user_default_vm_script()
-        migrate_user_vm_cache_days()
-        migrate_credential_secrets()
+        migrations.run_all(sys.modules[__name__])
         if os.getenv("AZURE_MANAGER_REQUIRE_ENTRY") == "true":
             existing = User.query.first()
             if existing and SecurityProfile.query.get(existing.id) is None:
@@ -908,9 +753,18 @@ def issue_admin_session(user):
         session["entry_digest"] = entry_digest
     session["admin_token"] = secrets.token_urlsafe(32)
     now = datetime.utcnow()
+    policy = get_security_policy()
     AdminSession.query.filter(AdminSession.expires_at <= now).delete(synchronize_session=False)
-    db.session.add(AdminSession(digest=session_digest(), user_id=user.id,
-                                expires_at=now + app.permanent_session_lifetime))
+    db.session.add(AdminSession(
+        digest=session_digest(),
+        user_id=user.id,
+        expires_at=now + timedelta(hours=policy.max_session_hours),
+        ip_address=(login_client_ip() if has_request_context() else "")[:45],
+        user_agent=(request.headers.get("User-Agent", "") if has_request_context() else "")[:255],
+        created_at=now,
+        last_seen_at=now,
+        revoked_at=None,
+    ))
     db.session.commit()
     login_user(user)
     session.permanent = True
@@ -921,8 +775,16 @@ def load_user(user_id):
     if not session.get("admin_token") or not str(user_id).isdigit():
         return None
     grant = AdminSession.query.get(session_digest())
-    if not grant or grant.user_id != int(user_id) or grant.expires_at <= datetime.utcnow():
+    now = datetime.utcnow()
+    if not grant or grant.user_id != int(user_id) or grant.revoked_at is not None or grant.expires_at <= now:
         return None
+    policy = get_security_policy()
+    last_seen = grant.last_seen_at or grant.created_at or now
+    if last_seen + timedelta(minutes=policy.idle_timeout_minutes) <= now:
+        return None
+    if not grant.last_seen_at or (now - grant.last_seen_at).total_seconds() >= security_policy.SESSION_TOUCH_INTERVAL_SECONDS:
+        grant.last_seen_at = now
+        db.session.commit()
     return User.query.get(grant.user_id)
 
 
@@ -1695,29 +1557,6 @@ def update_operation_log(log_id, status, detail, finished=False):
     db.session.commit()
 
 
-def _troubleshoot_hints(raw_text):
-    """Extract readable Chinese troubleshooting hints from common Azure failure strings."""
-    raw = str(raw_text or "")
-    low = raw.lower()
-    if "without authenticating through mfa" in raw or "mfaforazure" in low:
-        return "微软 MFA 策略拦截：当前设备码令牌未包含二次验证凭证（amr=['mfa']）。请勾选“要求通过 MFA”并用无痕窗口重登，或切换服务主体凭据。"
-    if "invalidtagname" in low or "reserved: 'microsoft,azure,windows'" in low:
-        return "标签保留字限制：Azure 禁止 Tag 键名以 microsoft/azure/windows 开头。请确认系统已升级至 azmgr-rules 标签并清理此前残留组。"
-    if "quota" in low or "exceeded" in low:
-        return "配额不足：当前区域或机型系列 vCPU 配额已满（学生号单区通常限 6 核）。请在开机面板点「一键查允许区配额」换区或选小核数机型。"
-    if "skunotavailable" in low or "allocationfailed" in low or "sufficient capacity" in low or "capacity" in low:
-        return "机房算力库存或系列限制（AllocationFailed / SkuNotAvailable）：当前区域该机型无空余宿主机容量，且本次未启动出 VM（新版本遇到此类明确拒绝已自动清理新建的资源组与公网 IP；已有残留组也可在列表或凭条内一键删除）。建议换用本区其它备选机型（如 B2ts_v2 / D2as_v5）或点顶部绿色允许区域切换地区。"
-    if "requestdisallowedbypolicy" in low or "disallowed by policy" in low:
-        return "区域策略限制：当前订阅只允许部署在微软策略放行的几个指定区域，请点选顶部绿标允许区域。"
-    if "429" in low or "toomanyrequests" in low or "rate" in low or "限流" in raw:
-        return "接口请求频率受限（429）：Azure 或本面板处于冷却保护期，请等待倒计时结束后重试。"
-    if "已存在" in raw and "资源组" in raw:
-        return "同名资源组已存在：如果这是上次建机失败留下的空组/残余组，可直接在列表点「删资源组」清理后重开。"
-    if "conflict" in low or "beingdeleted" in low or "deprovisioning" in low:
-        return "资源状态冲突（正在删除或更新中）：Azure 上一个操作尚未完全释放，等待 15-30 秒后重试即可。"
-    return "可查看下方原始异常定位卡点；若建机停在建网/配额阶段且留下了空组，可点「删资源组」一键清理。"
-
-
 def _save_op_audit(log_id, payload):
     if not log_id:
         return
@@ -1743,19 +1582,6 @@ deploy_receipt_lock = RLock()
 SKU_STOCK_MISS_SECONDS = 2 * 3600
 DEPLOY_RECEIPT_RETENTION_DAYS = 7
 DEPLOY_RECEIPT_RETENTION_SECONDS = DEPLOY_RECEIPT_RETENTION_DAYS * SECONDS_PER_DAY
-
-
-def _capacity_miss_reason(err_text):
-    low = str(err_text or "").lower()
-    if "zonalallocationfailed" in low:
-        return "ZonalAllocationFailed（可用区无容量）"
-    if "allocationfailed" in low or "sufficient capacity" in low:
-        return "AllocationFailed（机房物理余量不足）"
-    if "skunotavailable" in low:
-        return "SkuNotAvailable（该区机型停售/受限）"
-    if "overconstrainedallocationrequest" in low:
-        return "OverconstrainedAllocationRequest（约束无匹配算力）"
-    return ""
 
 
 def _record_sku_stock_miss(location, size, spot=False, reason="AllocationFailed"):
@@ -1799,13 +1625,6 @@ def _load_region_stock_misses(location):
     with deploy_receipt_lock:
         data, ok = _l2_cache_get(f"sku_stock_miss:{loc}", None, SKU_STOCK_MISS_SECONDS)
     return dict(data) if ok and isinstance(data, dict) else {}
-
-
-def _extract_ips_from_detail(detail):
-    text_val = str(detail or "")
-    ipv4_m = re.search(r"公网 IPv4：([0-9.]+)", text_val)
-    ipv6_m = re.search(r"公网 IPv6：([0-9a-fA-F:]+)", text_val)
-    return (ipv4_m.group(1) if ipv4_m else "", ipv6_m.group(1) if ipv6_m else "")
 
 
 def _encrypt_receipt_record(receipt):
@@ -1902,8 +1721,13 @@ def receipt_password(credential_id, operation_id):
     if request.form.get("expected_subscription") != record.subscription_id:
         abort(409)
     OperationLog.query.filter_by(id=operation_id, credential_id=credential_id, action="创建 VM").first_or_404()
-    if not reauthenticate(request.form.get("password", ""), request.form.get("otp", "")):
-        return jsonify(error="密码或动态码错误"), 403
+    if not reauthenticate(
+        request.form.get("password", ""), request.form.get("otp", "").strip(),
+        action="view_receipt", resource=f"receipt:{operation_id}",
+        params={"subscription_id": record.subscription_id},
+        grant_token=request.form.get("grant_token", "").strip(),
+    ):
+        return jsonify(error="身份验证失败，请核对当前验证方式"), 403
     items, ok = _l2_cache_get(f"deploy_receipts:{credential_id}", None, DEPLOY_RECEIPT_RETENTION_SECONDS)
     for item in _prune_expired_deploy_receipts(items if ok else [])[0]:
         if item.get("log_id") == operation_id and item.get("subscription_id") == record.subscription_id:
@@ -2139,6 +1963,9 @@ def run_operation(log_id, credential_id, operation, args, kwargs=None, expected_
         cleanup_actions = {"删除资源组", "删除闲置公网 IP", "删除未挂载磁盘", "卸载公网 IPv4"}
         try:
             update_operation_log(log_id, "执行中", "任务正在执行")
+            policy_row = get_security_policy()
+            if policy_row.mode == "readonly":
+                raise RuntimeError("当前处于只读模式，已取消待执行的写入任务")
             credential_record = Credential.query.get(credential_id)
             if credential_record is None:
                 raise RuntimeError("关联的 Azure 管理账户已被删除")
@@ -2939,7 +2766,7 @@ def system_settings():
         "default_vm_script": current_user.get_default_vm_script(),
     }
     errors = {"general": [], "account": []}
-    valid_sections = {"general", "account", "audit", "storage"}
+    valid_sections = {"general", "account", "audit", "storage", "security"}
     active_section = (
         request.form.get("section", "")
         if request.method == "POST"
@@ -3012,7 +2839,12 @@ def system_settings():
             ).first() is not None:
                 errors["account"].append("登录账号名已存在")
             if username_changed or password_changed:
-                if not reauthenticate(current_password, request.form.get("otp", "").strip()):
+                if not reauthenticate(
+                    current_password, request.form.get("otp", "").strip(),
+                    action="change_security", resource="account",
+                    params={"username": values["username"], "password_changed": password_changed},
+                    grant_token=request.form.get("grant_token", "").strip(),
+                ):
                     errors["account"].append("当前密码不正确或验证码无效")
             if password_changed:
                 if not admin_security.strong_password(new_password):
@@ -3051,6 +2883,8 @@ def system_settings():
         cache_fields=CACHE_FIELDS,
         storage=storage_summary(),
         audit_pagination=audit_pagination,
+        online_sessions=active_sessions_for(current_user),
+        security_events=SecurityEvent.query.order_by(SecurityEvent.id.desc()).limit(50).all(),
     )
 
 
@@ -3266,6 +3100,65 @@ def create_vm(credential_id):
             if wants_json:
                 return jsonify(ok=False, error="；".join(errors), errors=errors), 400
             return create_vm_template(credential_record, values, errors), 400
+        create_params = {
+            "names": list(values["names"]),
+            "location": values["location"],
+            "size": values["size"],
+            "os": values["os"],
+            "disk": int(values["disk"]),
+            "disk_type": values["disk_type"],
+            "use_spot": bool(values["use_spot"]),
+            "with_public_ip": bool(values["with_public_ip"]),
+            "with_ipv6": bool(values["with_ipv6"]),
+            "nsg_ports": values["resolved_nsg_ports"],
+        }
+        quota_ok, quota_err = check_create_quotas(credential_record.id, len(values["names"]))
+        if not quota_ok:
+            record_security_event("anomaly", "create_vm", quota_err, severity="warning",
+                                  subscription_id=credential_record.subscription_id)
+            if wants_json:
+                return jsonify(ok=False, error=quota_err), 429
+            return create_vm_template(credential_record, values, [quota_err]), 429
+        if executor_client is None:
+            auth_ok, auth_err, auth_status = enforce_action_auth(
+                "create_vm",
+                credential_record=credential_record,
+                resource="vm_create",
+                params=create_params,
+                require_subscription=False,
+            )
+            if not auth_ok:
+                if wants_json:
+                    return jsonify(
+                        ok=False,
+                        error=auth_err,
+                        auth_required=True,
+                        auth_mode=auth_mode_for(current_user),
+                        grant_params=create_params,
+                    ), auth_status
+                return create_vm_template(credential_record, values, [auth_err]), auth_status
+        else:
+            allowed_pol, pol_err, pol_status = check_policy_allows_action("create_vm", credential_record.subscription_id, "vm_create")
+            if not allowed_pol:
+                return (jsonify(ok=False, error=pol_err), pol_status) if wants_json else (create_vm_template(credential_record, values, [pol_err]), pol_status)
+            try:
+                exec_reply = executor_client.dispatch(
+                    "vm_create",
+                    current_user.id,
+                    credential_record.id,
+                    credential_record.subscription_id,
+                    "vm_create",
+                    create_params,
+                    grant_token=(request.form.get("grant_token") or request.headers.get("X-Action-Grant") or "").strip(),
+                )
+            except executor_service.ExecutorError as exc:
+                return (jsonify(ok=False, error=str(exc), auth_required=True), exc.status_code) if wants_json else (create_vm_template(credential_record, values, [str(exc)]), exc.status_code)
+            if wants_json:
+                return jsonify(ok=True, receipts=[], operation_ids=exec_reply.get("result", {}).get("operation_ids", []),
+                               logs_url=url_for("operation_logs", credential_id=credential_id),
+                               vms_url=url_for("vm_list", credential_id=credential_id)), 202
+            flash("已通过隔离执行服务提交 {} 个 VM 创建任务".format(len(values["names"])))
+            return redirect(url_for("operation_logs", credential_id=credential_id))
         extra_kwargs = {key: values[key] for key in ("with_public_ip", "disk_type", "use_spot", "with_ipv6")}
         extra_kwargs["nsg_ports"] = values["resolved_nsg_ports"]
         submitted = []
@@ -3636,14 +3529,44 @@ def after_vm_action(credential_id, operation_id):
     return redirect(target)
 
 
+def _abort_auth_error(message, status_code):
+    if security_policy.safe_error_json_wanted():
+        abort(app.make_response((jsonify(ok=False, error=message, auth_required=(status_code == 403)), status_code)))
+    abort(app.make_response((render_template("500.html", message=message), status_code)))
+
+
+def _dispatch_vm_op(op_name, action_key, action_label, credential_record, resource, params, local_fn, local_args):
+    grant_token = (request.form.get("grant_token") or request.headers.get("X-Action-Grant") or "").strip()
+    if executor_client is not None:
+        allowed_pol, pol_err, pol_status = check_policy_allows_action(action_key, credential_record.subscription_id, resource)
+        if not allowed_pol:
+            _abort_auth_error(pol_err, pol_status)
+        try:
+            reply = executor_client.dispatch(
+                op_name, current_user.id, credential_record.id, credential_record.subscription_id,
+                resource, params, grant_token=grant_token,
+            )
+            return reply.get("result", {}).get("operation_id")
+        except executor_service.ExecutorError as exc:
+            _abort_auth_error(str(exc), exc.status_code)
+    auth_ok, auth_err, auth_status = enforce_action_auth(
+        action_key, credential_record=credential_record, resource=resource, params=params,
+        require_subscription=False, grant_token=grant_token,
+    )
+    if not auth_ok:
+        _abort_auth_error(auth_err, auth_status)
+    return queue_operation(credential_record, action_label, resource, local_fn, local_args)
+
+
 @app.route("/account/<int:credential_id>/vm/start", methods=["POST"])
 @login_required
 def start_vm(credential_id):
     credential_record = Credential.query.get_or_404(credential_id)
     resource_group, vm_name = validate_vm_target(request.form)
-    operation_id = queue_operation(
-        credential_record, "启动 VM", "{}/{}".format(resource_group, vm_name), function.start_vm,
-        (resource_group, vm_name),
+    operation_id = _dispatch_vm_op(
+        "vm_start", "vm_power", "启动 VM", credential_record,
+        f"{resource_group}/{vm_name}", {"resource_group": resource_group, "vm_name": vm_name},
+        function.start_vm, (resource_group, vm_name),
     )
     flash("启动任务已提交")
     return after_vm_action(credential_id, operation_id)
@@ -3654,9 +3577,10 @@ def start_vm(credential_id):
 def stop_vm(credential_id):
     credential_record = Credential.query.get_or_404(credential_id)
     resource_group, vm_name = validate_vm_target(request.form)
-    operation_id = queue_operation(
-        credential_record, "停止 VM", "{}/{}".format(resource_group, vm_name), function.stop_vm,
-        (resource_group, vm_name),
+    operation_id = _dispatch_vm_op(
+        "vm_stop", "vm_power", "停止 VM", credential_record,
+        f"{resource_group}/{vm_name}", {"resource_group": resource_group, "vm_name": vm_name},
+        function.stop_vm, (resource_group, vm_name),
     )
     flash("停止任务已提交")
     return after_vm_action(credential_id, operation_id)
@@ -3667,9 +3591,10 @@ def stop_vm(credential_id):
 def changeip_vm(credential_id):
     credential_record = Credential.query.get_or_404(credential_id)
     resource_group, vm_name = validate_vm_target(request.form)
-    operation_id = queue_operation(
-        credential_record, "更换 IP", "{}/{}".format(resource_group, vm_name), function.change_ip,
-        (resource_group, vm_name),
+    operation_id = _dispatch_vm_op(
+        "vm_change_ip", "vm_network", "更换 IP", credential_record,
+        f"{resource_group}/{vm_name}", {"resource_group": resource_group, "vm_name": vm_name},
+        function.change_ip, (resource_group, vm_name),
     )
     flash("更换 IP 任务已提交")
     return after_vm_action(credential_id, operation_id)
@@ -3680,18 +3605,18 @@ def changeip_vm(credential_id):
 def update_vm_nsg(credential_id):
     credential_record = Credential.query.get_or_404(credential_id)
     resource_group, vm_name = validate_vm_target(request.form)
+    nsg_mode = (request.form.get("nsg_mode") or "").strip().lower()
+    raw_ports = request.form.get("nsg_ports")
     try:
-        ports_arg = function.resolve_nsg_ports(
-            (request.form.get("nsg_mode") or "").strip().lower(), request.form.get("nsg_ports"))
+        ports_arg = function.resolve_nsg_ports(nsg_mode, raw_ports)
     except ValueError as err:
         flash(str(err))
         return redirect(safe_next_url(url_for("vm_list", credential_id=credential_id)))
-    queue_operation(
-        credential_record,
-        "放行安全组",
-        "{}/{}".format(resource_group, vm_name),
-        function.update_vm_nsg_ports,
-        (resource_group, vm_name, ports_arg),
+    _dispatch_vm_op(
+        "vm_nsg", "vm_network", "放行安全组", credential_record,
+        f"{resource_group}/{vm_name}",
+        {"resource_group": resource_group, "vm_name": vm_name, "nsg_mode": nsg_mode, "nsg_ports": raw_ports or ""},
+        function.update_vm_nsg_ports, (resource_group, vm_name, ports_arg),
     )
     flash("安全组放行任务已提交")
     return redirect(safe_next_url(url_for("vm_list", credential_id=credential_id)))
@@ -3710,25 +3635,43 @@ def manage_vm_ipv6(credential_id):
         "drop_ipv4": "卸载公网 IPv4",
         "upgrade_v4_standard": "升级 Standard IPv4",
     }[mode]
-    queue_operation(
-        credential_record,
-        action_label,
+    _dispatch_vm_op(
+        "vm_ipv6", "vm_network", action_label, credential_record,
         f"{resource_group}/{vm_name}",
-        function.manage_vm_dual_stack_ipv6,
-        (resource_group, vm_name, mode),
+        {"resource_group": resource_group, "vm_name": vm_name, "mode": mode},
+        function.manage_vm_dual_stack_ipv6, (resource_group, vm_name, mode),
     )
     flash(f"{action_label}任务已提交")
     return redirect(safe_next_url(url_for("vm_list", credential_id=credential_id)))
 
 
-def authorize_removal(record):
-    if request.form.getlist("expected_subscription") != [record.subscription_id]:
-        abort(409)
-    if not request.is_secure and login_client_ip() not in ("127.0.0.1", "::1"):
-        abort(403)
-    password = request.form.get("admin_password", "")
-    if not password or not reauthenticate(password, request.form.get("otp", "").strip()):
-        abort(app.make_response((render_template("500.html", message="管理员密码或动态码不正确，未提交删除任务。"), 403)))
+def authorize_removal(record, resource="", params=None, op_name=None):
+    grant_token = (request.form.get("grant_token") or request.headers.get("X-Action-Grant") or "").strip()
+    if executor_client is not None and op_name:
+        if request.form.getlist("expected_subscription") != [record.subscription_id]:
+            _abort_auth_error("订阅绑定已改变或缺失，请刷新页面后重试。", 409)
+        if not request.is_secure and login_client_ip() not in ("127.0.0.1", "::1"):
+            _abort_auth_error("远程删除需要 HTTPS 连接。", 403)
+        try:
+            reply = executor_client.dispatch(
+                op_name, current_user.id, record.id, record.subscription_id,
+                resource, params or {}, grant_token=grant_token,
+            )
+            return reply.get("result", {}).get("operation_id")
+        except executor_service.ExecutorError as exc:
+            _abort_auth_error(str(exc), exc.status_code)
+    ok, err, status_code = enforce_action_auth(
+        "delete_resource",
+        credential_record=record,
+        resource=resource,
+        params=params or {},
+        require_subscription=True,
+        require_secure_transport=True,
+        grant_token=grant_token,
+    )
+    if not ok:
+        _abort_auth_error(err, status_code)
+    return None
 
 
 @app.route("/account/<int:credential_id>/vm/delete", methods=["POST"])
@@ -3742,11 +3685,15 @@ def delete_vm(credential_id):
     resource_group, _vm_name = validate_vm_target(request.form)
     if function.protected_group(resource_group):
         abort(403)
-    authorize_removal(credential_record)
-    log_id = queue_operation(
-        credential_record, "删除资源组", resource_group, function.delete_vm,
-        (resource_group,),
+    log_id = authorize_removal(
+        credential_record, resource=resource_group,
+        params={"resource_group": resource_group}, op_name="vm_delete_rg",
     )
+    if log_id is None:
+        log_id = queue_operation(
+            credential_record, "删除资源组", resource_group, function.delete_vm,
+            (resource_group,),
+        )
     msg = f"删除整个资源组 {resource_group} 的任务已提交"
     if wants_json:
         return jsonify(ok=True, message=msg, operation_id=log_id, logs_url=url_for("operation_logs", credential_id=credential_id)), 202
@@ -4717,16 +4664,20 @@ def delete_orphan_disk(credential_id):
     record = Credential.query.get_or_404(credential_id)
     resource_group = (request.form.get("resource_group") or "").strip()
     disk_name = (request.form.get("disk_name") or "").strip()
-    if not RESOURCE_GROUP_PATTERN.fullmatch(resource_group) or not disk_name:
+    if not RESOURCE_GROUP_PATTERN.fullmatch(resource_group) or not security_policy.valid_azure_resource_name(disk_name):
         abort(400)
-    authorize_removal(record)
-    queue_operation(
-        record,
-        "删除孤儿磁盘",
-        f"{resource_group}/{disk_name}",
-        fleet.delete_unattached_disk,
-        (resource_group, disk_name),
+    log_id = authorize_removal(
+        record, resource=f"{resource_group}/{disk_name}",
+        params={"resource_group": resource_group, "disk_name": disk_name}, op_name="disk_delete",
     )
+    if log_id is None:
+        queue_operation(
+            record,
+            "删除孤儿磁盘",
+            f"{resource_group}/{disk_name}",
+            fleet.delete_unattached_disk,
+            (resource_group, disk_name),
+        )
     flash(f"已提交删除未挂载磁盘 {disk_name} 的任务")
     return redirect(safe_next_url(url_for("fleet_overview")))
 
@@ -4737,21 +4688,27 @@ def delete_orphan_ip(credential_id):
     record = Credential.query.get_or_404(credential_id)
     resource_group = (request.form.get("resource_group") or "").strip()
     ip_name = (request.form.get("ip_name") or "").strip()
-    if not RESOURCE_GROUP_PATTERN.fullmatch(resource_group) or not ip_name:
+    if not RESOURCE_GROUP_PATTERN.fullmatch(resource_group) or not security_policy.valid_azure_resource_name(ip_name):
         abort(400)
-    authorize_removal(record)
-    queue_operation(
-        record,
-        "删除闲置公网 IP",
-        f"{resource_group}/{ip_name}",
-        fleet.delete_unattached_ip,
-        (resource_group, ip_name),
+    log_id = authorize_removal(
+        record, resource=f"{resource_group}/{ip_name}",
+        params={"resource_group": resource_group, "ip_name": ip_name}, op_name="ip_delete",
     )
+    if log_id is None:
+        queue_operation(
+            record,
+            "删除闲置公网 IP",
+            f"{resource_group}/{ip_name}",
+            fleet.delete_unattached_ip,
+            (resource_group, ip_name),
+        )
     flash(f"已提交删除闲置公网 IP {ip_name} 的任务")
     return redirect(safe_next_url(url_for("fleet_overview")))
 
 
+executor_client = executor_service.ExecutorClient.from_env()
 admin_security.install(sys.modules[__name__])
+security_policy.install(sys.modules[__name__])
 panel_migration.install(sys.modules[__name__])
 ensure_database_schema()
 

@@ -420,7 +420,7 @@ class AppTests(unittest.TestCase):
         self.assertIn("SameSite=Lax", cookie)
         self.assertEqual(
             app_module.app.config["PERMANENT_SESSION_LIFETIME"].total_seconds(),
-            8 * 60 * 60,
+            168 * 60 * 60,
         )
         self.assertEqual(
             app_module.app.config["MAX_CONTENT_LENGTH"],
@@ -1116,7 +1116,8 @@ class AppTests(unittest.TestCase):
         response = self.client.get("/settings")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data.count(b'data-settings-tab='), 4)
+        self.assertEqual(response.data.count(b'data-settings-tab='), 5)
+        self.assertIn(b'id="settings-security-pane"', response.data)
         self.assertIn(b'id="settings-storage-pane"', response.data)
         self.assertIn("常规设置".encode("utf-8"), response.data)
         self.assertIn("登录记录".encode("utf-8"), response.data)
@@ -1485,6 +1486,7 @@ class AppTests(unittest.TestCase):
         app_module.db.session.commit()
         form_data = {
             "csrf_token": self.csrf_token(),
+            "admin_password": "password",
             "tag": "batch",
             "location": "japaneast",
             "size": "Standard_B1s",
