@@ -4,7 +4,7 @@ set -eu
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 repo=shinkumiyo/azure-100-console
-rev=fd609f0422c825ab402e7a9fd0dfbe4485363ecd
+rev=46cb425beafc071d4a47d2c7eb3c3a044255d285
 checksum=9d41ba9ee723e074b0cf30fc19bb60ef9dc1850ed57fa2934df26f87fad5be15
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
