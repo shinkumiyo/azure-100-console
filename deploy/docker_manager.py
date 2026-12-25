@@ -225,14 +225,7 @@ def install(src, rev):
         raise SystemExit(130)
     except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         print("面板已安装，访问方式设置失败。", exc)
-    print("\n  Azure 100 Console  ·  Docker 部署完成")
-    print("管理菜单  az  ·  如已安装 Azure CLI，请运行 /usr/local/sbin/az100")
-    try:
-        show()
-    except (OSError, ValueError, EOFError):
-        print("未能显示入口，请在管理菜单选择 3 查看。", file=sys.stderr)
-    print("\n  首次登录  ·  请保存以下信息，临时密码仅显示一次")
-    print(first_login.rstrip(), flush=True)
+    helper()["login_summary"](ENV, first_login, "Docker")
 
 
 def retire(role):
@@ -408,9 +401,7 @@ def menu(args):
             finally:
                 docker("start", obj["Id"])
             ready(config().get("AZURE_MANAGER_ORIGIN", "").split("https://")[-1])
-            print("管理员密码已重置 · 请保存本次登录信息")
-            show()
-            print(new_login.rstrip())
+            helper()["login_summary"](ENV, new_login, "")
         else:
             print("已取消重置。")
     elif choice == "4":

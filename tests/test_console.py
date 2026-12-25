@@ -8,6 +8,28 @@ from deploy import console, caddy_manager
 
 
 class MenuTests(unittest.TestCase):
+    def test_login_summary_renders_once_after_entry_and_waits_only_on_interactive_install(self):
+        import io
+        import os
+        cfg = {"AZURE_MANAGER_ORIGIN": "https://panel.example.org", "AZURE_MANAGER_ENTRY": "demo"}
+        creds = "管理员：demo-user\n临时密码：example-only\n首次登录必须修改用户名和密码。"
+        for mode, tty in (("原生", True), ("Docker", True), ("", True), ("原生", False), ("Docker", False)):
+            with self.subTest(mode=mode, tty=tty), patch.dict(os.environ, {"TERM": "xterm"}, clear=True), \
+                 patch.object(console, "read", return_value=cfg), patch("builtins.input") as wait, \
+                 patch("sys.stdout", new_callable=io.StringIO) as out, patch("sys.stdin.isatty", return_value=tty):
+                out.isatty = lambda: tty
+                console.login_summary(None, creds, mode)
+                result = out.getvalue()
+                self.assertEqual(result.count("example-only"), 1)
+                self.assertLess(result.index("https://panel.example.org/demo"), result.index("demo-user"))
+                self.assertLess(result.index("demo-user"), result.index("example-only"))
+                self.assertEqual(wait.call_count, int(tty and bool(mode)))
+                if tty:
+                    self.assertIn("\033[1;30;103mexample-only\033[0m", result)
+                else:
+                    self.assertNotIn("\033", result)
+                    self.assertTrue(result.rstrip().endswith(creds))
+
     def test_narrow_terminal_stacks_actions_and_never_prints_a_secret_entry(self):
         import io
         import os

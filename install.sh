@@ -245,10 +245,8 @@ install_release() {
             echo '面板已安装，HTTPS 配置未完成。' >&2
         fi
     fi
-    printf '\n  Azure 100 Console  ·  原生部署完成\n'
-    echo '管理菜单  az  ·  如已安装 Azure CLI，请运行 /usr/local/sbin/az100'
-    show_link || echo '未能显示入口，请在管理菜单选择 3 查看。' >&2
-    printf '\n  首次登录  ·  请保存以下信息，临时密码仅显示一次\n%s\n' "$first_login"
+    # Keep stdin available for the terminal and credentials out of process arguments.
+    "$root/.venv/bin/python" -I "$root/current/console.py" login-summary "$conf" 原生 3< <(printf '%s\n' "$first_login")
     unset first_login
 }
 uninstall_panel() {
@@ -317,9 +315,7 @@ case "$1" in
        systemctl start "$unit"
        trap - EXIT
        health || die '密码已重置，但面板尚未就绪。请用菜单 1 检查服务状态。'
-       echo '管理员密码已重置 · 请保存本次登录信息'
-       show_link || echo '请用菜单 3 查看入口'
-       printf '%s\n' "$new_login"
+       "$root/.venv/bin/python" -I "$root/current/console.py" login-summary "$conf" '' 3< <(printf '%s\n' "$new_login")
        unset new_login ;;
     4) configure_https ;;
     5) require_install

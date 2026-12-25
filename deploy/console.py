@@ -60,7 +60,43 @@ def show(path):
                 print("未检测到公网 IP。请核对 VPS 网络和端口映射。")
                 return
             base = "http://" + str(ipaddress.IPv4Address(ip)) + ":7777"
-    print("\n  安全入口  " + base + "/" + cfg["AZURE_MANAGER_ENTRY"] + "\n")
+    link = base + "/" + cfg["AZURE_MANAGER_ENTRY"]
+    print("  " + paint("1", "安全入口") + "  请在浏览器打开完整链接")
+    print("  " + paint("1;4;36", link))
+
+
+def login_summary(path, credentials, deployment):
+    """Render only at the destination terminal, after startup and access setup."""
+    interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    title = deployment + " 部署完成" if deployment else "管理员密码已重置"
+    print("\n  " + paint("1;36", "Azure 100 Console") + "  " + paint("1;32", "✓ " + title))
+    rule()
+    try:
+        show(path)
+    except (OSError, ValueError, EOFError, KeyError):
+        print("  未能显示入口，请在管理菜单选择 3 查看。", file=sys.stderr)
+    print("\n  " + paint("1;33", "临时密码仅显示一次") + "  请保存登录信息，勿分享截图")
+    if not interactive:
+        print("  管理菜单  az  ·  备用命令 " + MENU)
+        print(credentials.rstrip(), flush=True)
+        return
+    for line in credentials.rstrip().splitlines():
+        label, _, value = line.partition("：")
+        if label in ("管理员", "临时密码") and value:
+            secret = label == "临时密码"
+            gap = " " * (10 - cells(label))
+            if columns() < 10 + cells(value):
+                gap = "\n  "
+            print("  " + paint("1", label) + gap + paint("1;30;103" if secret else "1;36", value))
+        else:
+            print("\n  " + line)
+    rule()
+    print("  管理菜单  " + paint("1;36", "az") + "  ·  已有 Azure CLI 时用 " + MENU)
+    if deployment:
+        try:
+            input("\n  请先保存上方信息，按回车退出安装 › ")
+        except (EOFError, KeyboardInterrupt):
+            print()
 
 
 def system_caddy():
@@ -458,6 +494,9 @@ if __name__ == "__main__":
     try:
         if sys.argv[1] == "show":
             show(Path(sys.argv[2]))
+        elif sys.argv[1] == "login-summary":
+            with os.fdopen(3, encoding="utf-8") as stream:
+                login_summary(Path(sys.argv[2]), stream.read(), sys.argv[3])
         else:
             dashboard(sys.argv[1] == "docker")
     except (EOFError, KeyboardInterrupt):
