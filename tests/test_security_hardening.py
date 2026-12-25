@@ -604,7 +604,9 @@ class SecurityHardeningTests(unittest.TestCase):
     def test_coin_sound_resolution_uses_coin_name(self):
         with app_module.app.test_request_context("/"):
             url = app_module.resolve_custom_coin_sound_url()
-        self.assertEqual(url, "/static/coin.m4a")
+            css_url = app_module.url_for("static", filename="deploy.css")
+        self.assertRegex(url, r"^/static/coin\.m4a\?v=[0-9a-f]{10}$")
+        self.assertRegex(css_url, r"^/static/deploy\.css\?v=[0-9a-f]{10}$")
 
     def test_storage_summary_flags_has_data_when_only_logs_exist(self):
         with app_module.app.app_context():

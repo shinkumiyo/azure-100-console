@@ -312,10 +312,74 @@ def configure(mode, value):
         docker("rm", prior_proxy)
 
 
+def active_tasks(db_path):
+    """Read active operations directly from SQLite without mutating state."""
+    import sqlite3
+    if not db_path.is_file():
+        return []
+    conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0)
+    try:
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_log'"
+        ).fetchone()
+        if not has_table:
+            return []
+        return conn.execute(
+            "SELECT action, target FROM operation_log WHERE status IN ('排队中', '执行中') ORDER BY id DESC LIMIT 10"
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def backup_db(db_path):
+    """Take a consistent SQLite snapshot before starting an upgraded container."""
+    import sqlite3
+    if not db_path.is_file():
+        return None
+    snap_dir = db_path.parent / "pre-upgrade-backups"
+    snap_dir.mkdir(mode=0o700, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    snap = snap_dir / f"database.db.pre-upgrade-{stamp}.bak"
+    fd = os.open(str(snap), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.close(fd)
+    with contextlib.closing(sqlite3.connect(str(db_path))) as src, \
+         contextlib.closing(sqlite3.connect(str(snap))) as dst:
+        src.backup(dst)
+    os.chmod(snap, 0o600)
+    snaps = sorted(snap_dir.glob("database.db.pre-upgrade-*.bak"), reverse=True)
+    for old_snap in snaps[2:]:
+        old_snap.unlink(missing_ok=True)
+    return snap
+
+
+def prune_old_images(keep_ids):
+    """Remove older az100-local images, keeping current and previous for rollback."""
+    raw = docker("image", "ls", "--no-trunc", "--filter", "label=" + LABEL + "=" + NAME,
+                 "--format", "{{.ID}} {{.Repository}}:{{.Tag}}", capture=True)
+    keep = {i.strip() for i in keep_ids if i}
+    for line in raw.splitlines():
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        img_id, tag = parts
+        if img_id in keep or not re.fullmatch(r"az100-local:[0-9a-f]{40}", tag):
+            continue
+        try:
+            docker("image", "rm", tag)
+        except subprocess.CalledProcessError:
+            pass
+
+
 def upgrade(src, rev, legacy=False):
     check_menu()
     old = owned(NAME, NAME, legacy=legacy)
     require(old and not inspect(NAME + "-previous"), "未找到可升级实例或上次升级未完成")
+    db_file = STATE / "database.db"
+    if os.getenv("AZ100_FORCE_UPGRADE") != "1":
+        running = active_tasks(db_file)
+        if running:
+            summary = "、".join(f"{act}:{tgt}" for act, tgt in running[:3])
+            raise RuntimeError(f"检测到 {len(running)} 个运行中或排队中的任务（{summary}），请等待完成后再升级。")
     settings = config()
     menu_files = [MENU, PROFILE] + [HOME / name for name in (
         "console.py", "shared_caddy.py", "host_proxy.py", "nginx-location.conf", "upgrade.py", "REVISION")]
@@ -330,12 +394,15 @@ def upgrade(src, rev, legacy=False):
         docker("start", old["Id"])
         raise
     try:
+        snap = backup_db(db_file)
+        if snap:
+            print("已创建升级前数据库快照：", snap.name, flush=True)
         panel(image)
         ready(settings.get("AZURE_MANAGER_ORIGIN", "").split("https://")[-1])
         replacing_menu = True
         install_menu(src, rev)
     except BaseException:
-        print("升级失败，尝试恢复原容器。数据库变更不会自动撤销。")
+        print("升级失败，尝试恢复原容器。升级前快照位于 state/pre-upgrade-backups/。")
         new = owned(NAME, NAME)
         if new:
             docker("rm", "-f", new["Id"])
@@ -349,6 +416,7 @@ def upgrade(src, rev, legacy=False):
                     path.unlink(missing_ok=True)
         raise
     docker("rm", old["Id"])
+    prune_old_images({image, old["Image"]})
     print("面板已升级到", rev[:10])
 
 

@@ -61,7 +61,10 @@ class DockerManagerTests(unittest.TestCase):
             self.assertFalse((dm.HOME / "backups").exists())
             raise RuntimeError("migration failed")
         self.ready.side_effect = fail
-        with patch.object(dm, "build", return_value="image"), self.assertRaises(RuntimeError):
+        with patch.object(dm, "build", return_value="image"), \
+             patch.object(dm, "active_tasks", return_value=[]), \
+             patch.object(dm, "backup_db", return_value=None), \
+             self.assertRaises(RuntimeError):
             dm.upgrade(dm.HOME, "a" * 40)
         self.assertEqual(db.read_text(), "before")
         self.docker.assert_called_with("start", "abc")
@@ -125,3 +128,36 @@ class ContainerOwnershipTests(unittest.TestCase):
             self.assertIn("--cacert", seen[0])
             self.assertIn(str(ca), seen[0])
             self.assertIn("curl=60", str(ctx.exception))
+
+    def test_active_tasks_and_backup_db_and_prune_images(self):
+        import sqlite3
+        import time
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "database.db"
+            conn = sqlite3.connect(str(db_path))
+            conn.execute("CREATE TABLE operation_log (id INTEGER PRIMARY KEY, action TEXT, target TEXT, status TEXT)")
+            conn.execute("INSERT INTO operation_log (action, target, status) VALUES ('创建 VM', 'rg-live', '执行中')")
+            conn.commit()
+            conn.close()
+            self.assertEqual(dm.active_tasks(db_path), [("创建 VM", "rg-live")])
+            s1 = dm.backup_db(db_path)
+            self.assertTrue(s1.is_file())
+            time.sleep(0.01)
+            snap_dir = db_path.parent / "pre-upgrade-backups"
+            (snap_dir / "database.db.pre-upgrade-20000101T000000Z.bak").write_bytes(b"old1")
+            (snap_dir / "database.db.pre-upgrade-20000101T000001Z.bak").write_bytes(b"old2")
+            dm.backup_db(db_path)
+            self.assertEqual(len(list(snap_dir.glob("database.db.pre-upgrade-*.bak"))), 2)
+        tag_keep_cur = "az100-local:" + "a" * 40
+        tag_keep_prev = "az100-local:" + "b" * 40
+        tag_drop = "az100-local:" + "c" * 40
+        listing = "\n".join([
+            f"sha256:cur {tag_keep_cur}",
+            f"sha256:prev {tag_keep_prev}",
+            f"sha256:old {tag_drop}",
+        ])
+        with patch.object(dm, "docker", return_value=listing) as mock_docker:
+            dm.prune_old_images({"sha256:cur", "sha256:prev"})
+        mock_docker.assert_any_call("image", "rm", tag_drop)
+        self.assertEqual([c.args for c in mock_docker.call_args_list if c.args[:2] == ("image", "rm")],
+                         [("image", "rm", tag_drop)])

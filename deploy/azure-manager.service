@@ -14,7 +14,6 @@ Environment=PYTHONPATH=/opt/azure-manager/azure
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=AZURE_MANAGER_DATABASE_URI=sqlite:////var/lib/azure-manager/database.db
 Environment=AZURE_MANAGER_REQUIRE_ENTRY=true
-Environment=AZURE_MANAGER_WORKERS=2
 Environment=AZURE_MANAGER_BIND=127.0.0.1:7777
 EnvironmentFile=/etc/azure-manager.env
 UMask=0077

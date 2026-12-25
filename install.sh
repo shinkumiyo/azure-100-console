@@ -249,6 +249,30 @@ install_release() {
             PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=azure .venv/bin/python -c 'import app')
     )
     if [[ $action == 2 ]]; then
+        if [[ ${AZ100_FORCE_UPGRADE:-0} != 1 && -f $data/database.db ]]; then
+            local running_tasks
+            running_tasks=$(python3 - "$data/database.db" <<'PY'
+import pathlib, sqlite3, sys
+p = pathlib.Path(sys.argv[1]).resolve()
+conn = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=5.0)
+try:
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_log'").fetchone():
+        sys.exit(0)
+    rows = conn.execute("SELECT action, target FROM operation_log WHERE status IN ('排队中', '执行中') ORDER BY id DESC LIMIT 10").fetchall()
+    if rows:
+        print("、".join(f"{a}:{t}" for a, t in rows[:3]))
+        sys.exit(2)
+finally:
+    conn.close()
+PY
+            ) || {
+                local rc=$?
+                if [[ $rc == 2 ]]; then
+                    die "检测到正在执行或排队中的任务（${running_tasks}），请等待完成后再升级（紧急情况可设 AZ100_FORCE_UPGRADE=1）。"
+                fi
+                die "升级前检查任务状态失败，已取消升级。"
+            }
+        fi
         previous=$(readlink -f "$root/current")
         [[ $previous == "$root/releases/"* && -d $previous ]] || die '旧版本目录异常，已取消升级'
         install -d -m 0700 "$release/rollback"
@@ -257,6 +281,38 @@ install_release() {
             cp /etc/profile.d/az100-menu.sh "$release/rollback/"
         fi
         systemctl stop "$unit"
+        if [[ -f $data/database.db ]]; then
+            local snap_dir="$data/pre-upgrade-backups"
+            if [[ -L $snap_dir ]]; then
+                systemctl start "$unit" || true
+                die '升级前快照目录异常，已取消升级'
+            fi
+            install -d -m 0700 -o azure-manager -g azure-manager "$snap_dir"
+            if ! runuser -u azure-manager -- python3 - "$data/database.db" "$snap_dir" <<'PY'
+import os, pathlib, sqlite3, sys, time
+src_path = pathlib.Path(sys.argv[1])
+snap_dir = pathlib.Path(sys.argv[2])
+stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+snap = snap_dir / f"database.db.pre-upgrade-{stamp}.bak"
+fd = os.open(str(snap), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+os.close(fd)
+src = sqlite3.connect(str(src_path))
+dst = sqlite3.connect(str(snap))
+try:
+    src.backup(dst)
+finally:
+    dst.close()
+    src.close()
+os.chmod(snap, 0o600)
+for old_snap in sorted(snap_dir.glob("database.db.pre-upgrade-*.bak"), reverse=True)[2:]:
+    old_snap.unlink(missing_ok=True)
+print("已创建升级前数据库快照：", snap.name)
+PY
+            then
+                systemctl start "$unit" || true
+                die '无法创建升级前数据库快照，已恢复旧服务。'
+            fi
+        fi
         trap rollback_release ERR
     elif [[ $action == 1 ]]; then
         printf 'AZURE_MANAGER_ENTRY=%s\nAZURE_MANAGER_SECURE_COOKIE=false\nAZURE_MANAGER_TRUST_PROXY=false\n' \

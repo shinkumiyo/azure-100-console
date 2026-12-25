@@ -160,6 +160,43 @@ def environment_flag(name, default):
 
 app = Flask(__name__)
 app.request_class = panel_migration.PanelRequest
+_STATIC_VERSION_CACHE = {}
+_STATIC_VERSION_LOCK = Lock()
+
+
+@app.url_defaults
+def _version_static_assets(endpoint, values):
+    if endpoint != "static" or "v" in values:
+        return
+    filename = values.get("filename")
+    static_root = app.static_folder
+    if not filename or not static_root or not isinstance(filename, str):
+        return
+    base_real = os.path.realpath(static_root)
+    target_real = os.path.realpath(os.path.join(base_real, filename))
+    if not (target_real == base_real or target_real.startswith(base_real + os.sep)):
+        return
+    try:
+        st = os.stat(target_real)
+    except OSError:
+        return
+    sig = (st.st_mtime_ns, st.st_size)
+    with _STATIC_VERSION_LOCK:
+        cached = _STATIC_VERSION_CACHE.get(filename)
+        if cached and cached[0] == sig:
+            values["v"] = cached[1]
+            return
+    try:
+        digest = hashlib.sha256()
+        with open(target_real, "rb") as fp:
+            for chunk in iter(lambda: fp.read(65536), b""):
+                digest.update(chunk)
+        ver = digest.hexdigest()[:10]
+    except OSError:
+        return
+    with _STATIC_VERSION_LOCK:
+        _STATIC_VERSION_CACHE[filename] = (sig, ver)
+    values["v"] = ver
 if environment_flag("AZURE_MANAGER_TRUST_PROXY", False):
     direct_app = app.wsgi_app
     proxied_app = ProxyFix(direct_app, x_for=1, x_proto=1)
