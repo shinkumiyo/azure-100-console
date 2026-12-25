@@ -265,16 +265,17 @@ def draw_menu(docker, version, running, origin, public):
     print(f"  访问   {access}")
     print(rule)
     groups = (
-        ("维护", ((1, "检查服务状态"), (2, "检查并升级面板"), (7, "重启面板"))),
-        ("访问", ((3, "查看登录入口"), (5, "配置 HTTPS 或公网访问"))),
-        ("安全", ((6, "安全与登录管理"), (4, "重置密码并清除验证方式"))),
+        ("状态与升级", ((1, "检查服务状态"), (2, "检查并升级面板"))),
+        ("访问与账号", ((3, "查看登录入口"), (4, "重置密码并清除验证方式"), (5, "配置 HTTPS 或公网访问"))),
+        ("安全与维护", ((6, "安全与登录管理"), (7, "重启面板"))),
     )
     for section, actions in groups:
         print("  " + paint("1", section))
         for key, title in actions:
             print("    " + paint("36", f"[{key}]") + "  " + title)
     print(rule)
-    print("  " + paint("31", "[8]  完整卸载") + "       [0]  退出")
+    print("  " + paint("31", "[8]  完整卸载（需二次确认）"))
+    print("  [0]  退出")
 
 
 def dashboard(docker):
