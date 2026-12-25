@@ -69,6 +69,34 @@ def system_caddy():
     return False
 
 
+def external_caddy(busy):
+    """Detect a non-standard running Caddy binary and --config path from ss output."""
+    if not busy:
+        return None
+    pids = re.findall(r'"caddy",pid=(\d+)', busy)
+    seen = set()
+    for pid in pids:
+        if pid in seen:
+            continue
+        seen.add(pid)
+        try:
+            parts = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "ignore").split("\x00")
+        except OSError:
+            continue
+        binary = parts[0] if parts else ""
+        cfg = ""
+        for idx, arg in enumerate(parts):
+            if arg == "--config" and idx + 1 < len(parts):
+                cfg = parts[idx + 1]
+                break
+            if arg.startswith("--config="):
+                cfg = arg.split("=", 1)[1]
+                break
+        if binary or cfg:
+            return {"pid": pid, "binary": binary or "caddy", "config": cfg or "/etc/caddy/Caddyfile"}
+    return None
+
+
 def ports():
     return output("ss", "-Hlntp", "( sport = :80 or sport = :443 )")
 
@@ -80,8 +108,13 @@ def access(first=False):
         import termios
         termios.tcflush(0, termios.TCIFLUSH)
     busy = ports()
-    if system_caddy():
+    has_sys_caddy = system_caddy()
+    ext_caddy = None if has_sys_caddy else external_caddy(busy)
+    if has_sys_caddy:
         print("检测到系统 Caddy。将备份配置并复用现有服务。")
+    elif ext_caddy:
+        print(f"检测到外部 Caddy 正在运行（PID {ext_caddy['pid']}，配置：{ext_caddy['config']}）。")
+        print("为避免覆盖其他工具托管的站点，请选 2 接入现有 Caddy。")
     elif busy:
         print("80 / 443 监听情况")
         for line in busy.splitlines():
@@ -92,6 +125,10 @@ def access(first=False):
     choice = input("  请选择 [0-3] > ").strip()
     if choice == "0" or (first and not choice):
         return None
+    if choice == "1" and ext_caddy:
+        print(f"80 / 443 已被外部 Caddy（{ext_caddy['config']}）占用，无法另起第二个 Caddy。")
+        print("请选 2 手动反代接入，不会影响你原有的网站。")
+        return False
     if choice == "3":
         print("将停用面板 HTTPS 并监听所有 IPv4 接口。密码、订阅凭据和会话可能被截获。")
         print("请先解绑 Passkey，移除手动反代，并在防火墙中将 TCP 7777 限制为自己的 IP。")
@@ -102,7 +139,12 @@ def access(first=False):
         raise ValueError("请选择 0 到 3")
     if choice == "2":
         print("更换域名前请先解绑 Passkey。请确认域名已解析到本机，并由现有反向代理监听 80 / 443。")
-        print("请先在本机代理配置 HTTPS → http://127.0.0.1:7777，保留 Host 并覆盖 X-Forwarded-Proto 和 X-Forwarded-For。")
+        if ext_caddy:
+            print(f"可往 {ext_caddy['config']} 追加以下站点（保留 Host 并去掉伪造代理头），然后执行：")
+            print(f"  {ext_caddy['binary']} reload --config {ext_caddy['config']} --adapter caddyfile")
+            print("  <你的域名> {\n      reverse_proxy 127.0.0.1:7777 {\n          header_up -X-Forwarded-Ssl\n          header_up -X-Forwarded-Protocol\n          header_up -X-Real-IP\n      }\n  }")
+        else:
+            print("请先在本机代理配置 HTTPS → http://127.0.0.1:7777，保留 Host 并覆盖 X-Forwarded-Proto 和 X-Forwarded-For。")
     else:
         print("更换域名前请先解绑 Passkey。请确保域名已解析，TCP 80、443 可用。")
     host = input("  面板域名（0 返回） > ").strip()

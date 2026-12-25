@@ -271,7 +271,19 @@ def install(panel):
                 ip_address="127.0.0.1",
             )
         instruction = "首次登录必须修改用户名和密码。" if p.must_rename else "登录后必须修改临时密码。"
-        click.echo(f"管理员：{user.username}\n临时密码：{password}\n{instruction}")
+        import sys
+        if sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb":
+            rule = "\033[33m" + ("═" * 58) + "\033[0m"
+            click.echo(
+                f"\n{rule}\n"
+                f"  \033[1;33m请立即保存以下初始登录凭据（仅显示一次）\033[0m\n"
+                f"  \033[1;36m管理员：\033[0m\033[1;37m{user.username}\033[0m\n"
+                f"  \033[1;36m临时密码：\033[0m\033[1;32m{password}\033[0m\n"
+                f"  {instruction}\n"
+                f"{rule}\n"
+            )
+        else:
+            click.echo(f"管理员：{user.username}\n临时密码：{password}\n{instruction}")
 
     # Store secrets/challenges only in memory, bound to the originating browser.
     pending, lock = {}, Lock()
