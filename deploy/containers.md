@@ -16,6 +16,10 @@ curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-10
 wget -O az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh docker
 ```
 
+从完整源码包安装时，在解压目录执行 `sudo sh setup.sh local docker`，升级已有容器用 `sudo sh setup.sh local upgrade`。
+
+From a trusted source archive, run `sudo sh setup.sh local docker` to install or `sudo sh setup.sh local upgrade` to update an existing installation.
+
 安装器使用 APT、DNF、Zypper、Pacman 或 APK 安装缺失的软件。系统软件源需提供 Docker Engine。systemd 和 OpenRC 支持自动启动，其他环境请先启动本机 Docker。不会清除或替换已有的容器运行时。没有可用软件包时，请按发行版要求配置软件源再重试。
 
 The installer uses APT, DNF, Zypper, Pacman or APK. Configured repositories must provide Docker Engine. It can start Docker with systemd or OpenRC. Other environments need a running local daemon. If the engine is unavailable, configure a suitable package repository and retry.
@@ -34,20 +38,24 @@ Reconnect over SSH and type `az`, or use `sudo /usr/local/sbin/az100`. Choose 2 
 
 | 按键 / Key | 功能 / Action |
 | --- | --- |
-| 1 | 安装，已有部署拒绝覆盖 · Install with overwrite protection |
+| 1 | 检查容器和入口 · Check the container and entry URL |
 | 2 | 升级面板 · Update panel |
 | 3 | 查看安全入口 · Show private URL |
 | 4 | 重置管理员和验证方式 · Reset credentials and factors |
-| 5 | 自动 Caddy、已有反代或 SSH · Automatic Caddy, existing proxy or SSH |
-| 6 | 状态与 IP 解锁 · Status and IP unlock |
+| 5 | HTTPS 与公网访问 · HTTPS and public access |
+| 6 | 登录记录、IP 封禁和安全入口 · Sign-ins, IP locks and entry URL |
 | 7 | 重启面板 · Restart the panel |
 | 8 | 完整卸载 · Remove the deployment |
 
 ### HTTPS
 
-将域名指向服务器，确保 TCP 80 和 443 可用。选 5 → 1，输入域名，不含协议和路径。专用 Caddy 容器会申请和续签证书。端口已被其他反代占用时选 5 → 2，反代到 `127.0.0.1:7777`。只有本机可访问面板后端。切换域名前先解绑 Passkey。
+域名解析到本机后，选 **5 → 1**。检测到标准系统 Caddy 时会复用现有服务，否则尝试启动专用 Caddy 容器。使用其他代理时，先配置本机 HTTPS 反代到 `127.0.0.1:7777`，再选 **5 → 2** 验证。更换域名前先解绑 Passkey。
 
-Point the domain at your server and make TCP 80 and 443 available. Choose 5 → 1 and enter the bare domain. The dedicated Caddy container obtains and renews certificates. For an existing reverse proxy, choose 5 → 2 and forward to `127.0.0.1:7777` on the host. Remove passkeys before changing domains.
+Choose **5 → 1** to reuse the standard system Caddy service or start a dedicated Caddy container. For another proxy, configure HTTPS on the host and forward to `127.0.0.1:7777` before choosing **5 → 2**. Remove passkeys before changing domains.
+
+公网 HTTP 会暴露密码和会话。启用 **5 → 3** 前，请将 7777 端口限制为自己的 IP。启用 HTTPS 后，面板将恢复本机监听。
+
+Public HTTP exposes passwords and sessions. Restrict port 7777 to your IP before enabling **5 → 3**. HTTPS restores loopback-only access.
 
 ### 数据与卸载 · Data and removal
 

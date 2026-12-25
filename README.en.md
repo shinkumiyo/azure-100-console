@@ -1,115 +1,119 @@
 # <img src="azure/static/azure-100.png" width="38" align="absmiddle" alt=""> Azure 100 Console
 
-[简体中文](README.md) · **English** · [Container operations](deploy/containers.md) · [FAQ](#faq)
+[简体中文](README.md) · **English** · [Install](#install) · [Create your first VM](#create-your-first-vm) · [FAQ](#faq)
 
-A self-hosted dashboard for Azure subscriptions. Manage VMs, public IPs and disks, check charges against your bill, and plan how long each student credit balance will last.
+Azure 100 Console is a self-hosted dashboard for managing multiple Azure subscriptions. See which VMs are running, what disks and public IPs they use, and how much a new VM might add to your monthly bill.
 
-## Install on Linux
+If your Azure for Students credit keeps dropping while your VM is within its free allowance, start with the subscription’s resource list. A static public IP or a disk you kept after shutting down a VM can still cost money.
 
-Connect to your server over SSH as root or a user with sudo access. Run **one** command. The installer handles system packages and application dependencies.
+![Two example subscriptions with VM status, public IPs and cost estimates](docs/images/fleet-en.png)
 
-### Default installation · curl
+## Install
+
+Connect to a Linux server as root or a user with sudo access. **Choose either native or Docker.** The installer checks for missing dependencies and installs them.
+
+### Native
+
+Recommended for Debian, Ubuntu and other Linux systems running systemd. Run this in your server terminal.
 
 ```bash
 curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh
 ```
 
-**Or use wget**
+<details>
+<summary>Use wget instead</summary>
 
 ```bash
 wget -O az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh
 ```
 
-Hosts running systemd with APT, DNF, Zypper or Pacman default to a native service. Other hosts default to Docker.
+</details>
 
-### Docker installation
+The default installer supports APT, DNF, Zypper and Pacman on systemd hosts. It tries Docker on other systems. [Native deployment guide in Chinese](deploy/README.md)
 
-To use Docker explicitly, run only the command below. Choose one deployment per host because both share the management menu and port.
+### Docker
 
 ```bash
 curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh docker
 ```
 
-The installer reuses a running local Docker Engine. If it is missing, the script attempts to install and start it using your configured repositories. The dashboard and Caddy run in separate containers with the same `az` menu as native installs. See [wget, migration and container operations](deploy/containers.md).
+The installer uses your existing Docker Engine or tries to install and start one from your system repositories. Both deployments use the same management menu. [Docker guide](deploy/containers.md)
 
-Review the [bootstrap script](setup.sh). For HTTPS point your domain to the VPS and open TCP ports 80 and 443.
+## Open the dashboard
 
-### First sign-in
+Save the **temporary username and password** printed during installation. Choose how you want to connect.
 
-1. **Choose access.** In setup or `az → 5`, select **1** for automatic Caddy HTTPS, **2** for your own proxy or **3** for public HTTP. Choose 0 to leave access unchanged. Automatic mode can reuse a standard systemd Caddy service with `/etc/caddy/Caddyfile`. It backs up, validates and reloads the configuration. For manual mode, first proxy your domain to `127.0.0.1:7777`, preserve Host and overwrite forwarded protocol and IP headers.
-2. **Save the URL.** Use `az → 3` to display it. HTTP exposes passwords and session cookies. Restrict TCP 7777 to your IP before enabling HTTP. HTTPS binds the panel to loopback. Remove any unused cloud firewall rules. An upgrade preserves existing access settings.
-3. **Change both credentials.** First sign-in requires a new username and password. After configuring a fixed HTTPS domain, add a passkey or an authenticator in account security. Switch languages in the top right.
-
-## Using the console
-
-### Connect a subscription
-
-Open **Accounts** and sign in with a Microsoft device code or add a service principal. Check the subscription ID before naming each account, especially when several share the same display name.
-
-In **Instances**, sync the subscription once. The page prefers cached data. After changing resources in the Azure portal, refresh just the affected subscription.
-
-![Demo showing separate balances, VM details and IP addresses for two subscriptions](docs/images/fleet-en.png)
-
-| Goal | Action | Before you proceed |
+| Your setup | Choose | Next step |
 | --- | --- | --- |
-| Create a VM | In Deploy, pick a subscription, region and size, then review the estimate | Available quota does not guarantee regional capacity |
-| Pause compute charges | Choose Deallocate under Instances | Disks and public IPs can still incur charges |
-| Replace an IPv4 address | Select Change IPv4 | Expect active connections to drop. Update DNS and allowlists |
-| Clean up unused resources | Review individual IPs and disks in the inventory | Deleting a group removes all its resources, including unlisted services |
+| A domain ready for HTTPS | **1** Automatic Caddy | Point your domain to the server, open TCP 80 and 443, then enter a hostname such as `panel.example.org` |
+| System Caddy already hosts other sites | **1** Reuse Caddy | Check that the installer detected the service. Enter an unused hostname. The installer backs up the configuration, validates the change and reloads Caddy |
+| Nginx or a custom proxy | **2** Manual proxy | Set up HTTPS on the same host, forward requests to `127.0.0.1:7777`, then enter the hostname in the menu |
+| No domain yet | **3** Public HTTP | Restrict TCP 7777 to your IP before you confirm. Open the full URL printed in the terminal |
 
-### Check costs and plan spending
+> **HTTP exposes passwords and session cookies in transit.** Set up HTTPS before connecting an Azure subscription. Once HTTPS works, the dashboard listens on loopback only. Remove any inbound rules you added for port 7777.
 
-In **Costs**, select a subscription and check the balance, credit expiry and free service expiry separately. Each subscription spends its own credit.
+If you skipped setup, run `sudo /usr/local/sbin/az100` and choose **5**. After you reconnect to the server, type `az` to open the menu. Enter the numbers at the menu prompt.
 
-![The budget view shows an estimate while waiting for the first Azure bill](docs/images/planner-en.png)
+Choose **3** and copy the entire URL, including its random path, into your browser. On first sign-in, change both your username and password. With HTTPS enabled, you can add a passkey or an authenticator under account security.
 
-The example above shows **$3.65 per month** for current resources while the bill still says **No data**. Azure Cost Management can take time to report charges. The monthly estimate uses the inventory, reference prices and your benefit settings. An IP-only bill cannot establish eligibility for free compute or storage.
+## Create your first VM
 
-Both screenshots use fictional data. Reserving a budget for a second VM or AI APIs helps with planning but does not enforce a spending cap.
+1. **Connect a subscription.** In account management, sign in using the Microsoft device code flow. If several subscriptions share a name, check the subscription IDs and give each one a distinct label.
+2. **Sync existing resources.** In the fleet view, sync the subscription you just added. The console normally reads cached data. After a change in the Azure portal, refresh only the affected subscription.
+3. **Pick a region and VM size.** Start from that subscription’s Create VPS button. Sync regional sizes and prices to check availability and your remaining core quota.
+4. **Review the estimate.** Check the subscription, VM count, OS disk, public IP and additional monthly cost before submitting. Follow the task log for progress. If deployment fails, inspect the resource group before removing anything.
+
+### What the numbers mean
+
+![Example budget showing estimated monthly costs while the Azure bill is pending](docs/images/planner-en.png)
+
+The example shows **$3.65** in estimated monthly costs while the bill is still pending. The two views answer different questions.
+
+- **What has Azure charged so far?** The billing view uses Azure Cost Management data, which can lag behind usage. An IP charge alone does not confirm that compute and disks are free.
+- **How long might my credit last?** The planner uses the current resource list and estimated prices. Check your remaining credit in the portal and enter separate expiry dates for credit and free benefits. Each subscription has its own balance.
+
+You can model another VM or reserve room for AI API usage. A planning reserve does not cap Azure spending. All screenshots use sample data.
 
 ## Maintenance
 
-Reconnect over SSH and type `az`, or run `sudo /usr/local/sbin/az100` in the current session. Commands with arguments such as `az login` still go to Azure CLI.
+| Task | Where to go |
+| --- | --- |
+| Check service health or restart | `az` → **1** to check, **7** to restart |
+| Upgrade | `az` → **2** to review, **1** to proceed. Wait for running tasks to finish first |
+| Find your URL or reset access | **3** shows the URL. **4** resets the password and removes sign-in factors |
+| Change HTTPS or public access | **5** |
+| Review sign-ins, unblock IPs or rotate the entry URL | **6** |
+| Back up or migrate | Download an encrypted RAR from the backup page in Settings. Upload and preview it on the new server |
+| Uninstall | **8**. Press Enter to cancel or type **Y** to remove the local installation and data |
 
-| Key | Action | Key | Action |
-| --- | --- | --- | --- |
-| 1 | Service check | 5 | HTTPS and public access |
-| 2 | Update panel | 6 | Login history, IP locks and entry rotation |
-| 3 | Show private URL | 7 | Restart |
-| 4 | Reset admin password and factors | 8 | Uninstall and remove local data |
-
-### Update the panel
-
-Run `az`, choose **2** to review the latest release, then **1** to update or **0** to cancel. The service stays online if already current. Wait for pending tasks before updating.
-
-If your old menu asks for a repository and commit SHA, run this once on the server. It detects native and Docker deployments and keeps your accounts, private URL and subscriptions.
-
-```bash
-curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-100-console/main/setup.sh && sh az100-setup.sh upgrade
-```
-
-### Download a backup
-
-Use Settings in the browser to download an encrypted RAR to your device. No new copy is kept on the server. Updates do not create backups. Rolling back the program will not undo database changes.
+Choose **0** to go back or exit the main menu. Commands with arguments such as `az login` still go to Azure CLI.
 
 ## FAQ
 
-**Why does the domain return 404?**
+**Why does my domain return 404?**
 
-The root path intentionally hides the login page. Use option 3 to retrieve the full URL. Never post the private path or sign-in screenshots in public issues.
+The root URL hides the sign-in page. Use menu **3** to get the complete URL. Redact the entry path, passwords, tokens and subscription IDs before sharing screenshots.
 
-**Forgot your password or locked out?**
+**Why do I still see charges after stopping a VM?**
 
-Use option 4 to reset admin credentials or option 6 to unlock an IP. Five failures from one IP in five minutes lock it for 999 minutes.
+Check that Azure has finished deallocating it. Retained disks and static IPs may still incur charges. Review every resource before deleting a group, including services outside the dashboard.
+
+**Will changing IPv4 interrupt my connection?**
+
+Yes. Be ready to update DNS records and IP allowlists. Check the new address after the task completes, then reconnect.
+
+**How do I unlock my IP?**
+
+Five failed attempts from one IP in five minutes trigger a 999-minute lock. Menu **6** shows the time left and lets you unblock the address. Account-level limits are separate.
 
 **What moves to a new server?**
 
-Download the encrypted RAR in Settings and keep the backup password separately. Complete the first sign-in on the new panel, upload the archive, preview and confirm. The destination must have no subscriptions, plans or tasks. The backup includes Azure credentials, balances, plans, time zone and cache settings. The destination keeps its administrator, password, factors, private URL, domain and certificates.
+Complete first sign-in on the new server before restoring. The archive carries Azure credentials and planning data. Your new server keeps its own administrator, password, sign-in factors, entry URL and certificates. Download a backup before upgrading and store its password separately.
 
-**Will uninstalling stop Azure charges?**
+**Does uninstalling stop Azure charges?**
 
-No. Uninstalling removes the local panel. Check the Azure portal for resources that are still running or billable.
+No. The uninstaller removes local software and data. Review and remove any unwanted cloud resources separately in Azure.
 
 ---
 
-Azure 100 Console is an independent community project, unaffiliated with Microsoft.
+Azure 100 Console is an independent community project and is not affiliated with Microsoft.
