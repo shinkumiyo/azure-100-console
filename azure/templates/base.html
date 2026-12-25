@@ -25,7 +25,7 @@
 <div class="http-advice-slot">
         <div id="http-advice">
             <div>公网 HTTP 会明文传输密码和会话凭证。攻击者可能窃取登录权限、操作订阅并产生费用。</div>
-            <div><b>请限制 7777 端口的访问来源，并尽快启用 HTTPS。</b> <span>在 VPS 输入</span> <kbd>az</kbd> <span>选择 5 配置 Caddy 自动 HTTPS 反向代理。强烈建议随后在「账号安全」绑定 Passkey 或验证器 2FA。</span></div>
+            <div><b>请限制 7777 端口的访问来源，并尽快启用 HTTPS。</b> <span>在 VPS 输入</span> <kbd>az</kbd> <span>选择 4 配置 Caddy 自动 HTTPS 反向代理。强烈建议随后在「账号安全」绑定 Passkey 或验证器 2FA。</span></div>
         </div>
 </div>
 {% endif %}
@@ -77,6 +77,11 @@
                         </a>
                     </li>
                     <li class="nav-item">
+                        <a class="nav-link {% if request.endpoint == 'telegram' %}active{% endif %}" href="{{ url_for('telegram') }}">
+                            <i class="bi bi-telegram" aria-hidden="true"></i> Telegram
+                        </a>
+                    </li>
+                    <li class="nav-item">
                         <a class="nav-link {% if request.endpoint == 'system_settings' %}active{% endif %}" href="{{ url_for('system_settings') }}">
                             <i class="bi bi-gear" aria-hidden="true"></i>
                             <span>系统设置</span>
@@ -110,6 +115,7 @@
         <div class="container app-container text-center text-body-secondary">
             <small class="app-footer-content">
                 <span>&copy; 2026 Azure 100 Console</span>
+                <a class="link-secondary text-decoration-none ms-2" href="https://github.com/shinkumiyo/azure-100-console" target="_blank" rel="noopener noreferrer"><i class="bi bi-github" aria-hidden="true"></i> GitHub</a>
             </small>
         </div>
     </footer>
@@ -160,7 +166,7 @@
                     {% endif %}
                     {% endif %}
                     {% else %}
-                    <div class="text-danger" data-en="Remote deletion requires HTTPS. On the VPS, run az and choose 5.">远程删除需要 HTTPS。请在 VPS 运行 az，选择 5。</div>
+                    <div class="text-danger" data-en="Remote deletion requires HTTPS. On the VPS, run az and choose 4.">远程删除需要 HTTPS。请在 VPS 运行 az，选择 4。</div>
                     {% endif %}
                 </fieldset>
             </div>
@@ -296,11 +302,11 @@ printf "nameserver 2606:4700:4700::1111\nnameserver 2001:4860:4860::8888\n" &gt;
 </div>
 
 <script src="{{ url_for('static', filename='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
-<script src="{{ url_for('static', filename='locale.js') }}?v=flow5"></script>
+<script src="{{ url_for('static', filename='locale.js') }}?v=flow6"></script>
 <script src="{{ url_for('static', filename='app.js') }}?v=guard7"></script>
-<script src="{{ url_for('static', filename='security-auth.js') }}?v=auth3"></script>
+<script src="{{ url_for('static', filename='security-auth.js') }}?v=auth5"></script>
 {% if request.endpoint in ('login','system_settings','first_security') %}<script src="{{ url_for('static',filename='admin-security.js') }}?v=enroll3"></script>{% endif %}
-{% if request.endpoint == 'system_settings' %}<script src="{{ url_for('static',filename='migration.js') }}"></script>{% endif %}
+{% if request.endpoint == 'system_settings' %}<script src="{{ url_for('static',filename='migration.js') }}?v=restore2"></script>{% endif %}
 {% block scripts %}{% endblock %}
 </body>
 </html>

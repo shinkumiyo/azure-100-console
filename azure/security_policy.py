@@ -165,6 +165,14 @@ def _deny(message, status=403):
 
 
 def install(panel):
+    # Server memory only. A restart or a worker change requires a fresh assertion.
+    recent_creates = {}
+    recent_lock = Lock()
+
+    def recent_scope(digest, cid, subscription, params):
+        return (digest, panel.login_client_ip(), cid, subscription.lower(),
+                canonical_params_digest({k: v for k, v in params.items() if k != "names"}))
+
     app, db = panel.app, panel.db
     User, AdminSession = panel.User, panel.AdminSession
 
@@ -599,6 +607,23 @@ def install(panel):
             from fido2.webauthn import AttestedCredentialData, AuthenticationResponse, UserVerificationRequirement
             key = AttestedCredentialData(p.passkey)
             step = str(data.get("step") or "begin")
+            routine = (action == "create_vm" and resource == "vm_create"
+                       and get_policy().mode == "standard" and request.is_secure
+                       and isinstance(params.get("names"), list) and len(params["names"]) == 1
+                       and params.get("size") in ("Standard_B1s", "Standard_B2ats_v2", "Standard_B2pts_v2")
+                       and isinstance(params.get("disk"), int) and 0 < params["disk"] <= 64)
+            scope = recent_scope(sess_digest, cid, sub_id, params) if routine else None
+            if step == "begin" and action in AZURE_WRITE_ACTIONS:
+                with recent_lock:
+                    previous = recent_creates.get(sess_digest)
+                    if previous and previous[0][2:4] != (cid, sub_id.lower()):
+                        recent_creates.pop(sess_digest, None)
+                    reuse = scope and previous and previous[0] == scope and previous[1] > time.monotonic()
+                if reuse and not panel.login_retry_after(panel.login_client_ip(), current_user.username):
+                    grant = issue_grant(current_user, sess_digest, cid, sub_id, action, resource, params)
+                    record_event("authz", action, "同一订阅和配置，已使用近期 Passkey 验证",
+                                 subscription_id=sub_id, target=resource)
+                    return jsonify(ok=True, mode="passkey", grant_token=grant)
             bind_key = (current_user.id, sess_digest, panel.csrf_token(), action, cid, sub_id.lower(), resource, params_hash)
             if step == "begin":
                 options, state = server.authenticate_begin([key], user_verification=UserVerificationRequirement.REQUIRED)
@@ -626,6 +651,12 @@ def install(panel):
                 record_anomaly_failure(action, "Passkey 敏感操作验证失败", subscription_id=sub_id, target=resource)
                 return jsonify(ok=False, error="Passkey 验证失败"), 403
             grant = issue_grant(current_user, sess_digest, cid, sub_id, action, resource, params)
+            with recent_lock:
+                recent_creates.pop(sess_digest, None)
+                if routine:
+                    if len(recent_creates) >= 64:
+                        recent_creates.pop(next(iter(recent_creates)))
+                    recent_creates[sess_digest] = (scope, time.monotonic() + 600)
             record_event("authz", action, "已签发 Passkey 一次性授权票据", subscription_id=sub_id, target=resource)
             return jsonify(ok=True, mode="passkey", grant_token=grant, expires_in=GRANT_TTL_SECONDS)
 

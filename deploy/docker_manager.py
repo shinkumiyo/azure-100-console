@@ -171,7 +171,7 @@ def build(src, rev):
     require(re.fullmatch("[0-9a-f]{40}", rev), "请输入完整的 40 位提交号")
     image = "az100-local:" + rev
     print("正在构建面板镜像 " + rev[:10] + "，首次下载依赖可能需要几分钟…", flush=True)
-    docker("build", "--quiet", "--label", LABEL + "=" + NAME, "-t", image, src, capture=True)
+    docker("build", "--quiet", "--build-arg", "AZ100_REVISION=" + rev, "--label", LABEL + "=" + NAME, "-t", image, src, capture=True)
     print("面板镜像构建完成。", flush=True)
     return docker("image", "inspect", "--format", "{{.Id}}", image, capture=True).strip()
 
@@ -221,7 +221,7 @@ def install(src, rev):
     try:
         setup_access(first=True)
     except (KeyboardInterrupt, EOFError):
-        print("已取消引导，面板已安装。未显示临时密码。运行 /usr/local/sbin/az100 4 重置，再选 5 配置访问。")
+        print("已取消引导，面板已安装。未显示临时密码。运行 /usr/local/sbin/az100 7 重置，再选 4 配置访问。")
         raise SystemExit(130)
     except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         print("面板已安装，访问方式设置失败。", exc)
@@ -310,6 +310,11 @@ def upgrade(src, rev, legacy=False):
     old = owned(NAME, NAME, legacy=legacy)
     require(old and not inspect(NAME + "-previous"), "未找到可升级实例或上次升级未完成")
     settings = config()
+    menu_files = [MENU, PROFILE] + [HOME / name for name in (
+        "console.py", "shared_caddy.py", "host_proxy.py", "nginx-location.conf", "upgrade.py", "REVISION")]
+    originals = {path: (path.read_text(), path.stat().st_mode & 0o777) if path.is_file() else None
+                 for path in menu_files}
+    replacing_menu = False
     image = build(src, rev)
     docker("stop", "-t", TIMEOUT, old["Id"])
     try:
@@ -320,6 +325,7 @@ def upgrade(src, rev, legacy=False):
     try:
         panel(image)
         ready(settings.get("AZURE_MANAGER_ORIGIN", "").split("https://")[-1])
+        replacing_menu = True
         install_menu(src, rev)
     except BaseException:
         print("升级失败，尝试恢复原容器。数据库变更不会自动撤销。")
@@ -328,6 +334,12 @@ def upgrade(src, rev, legacy=False):
             docker("rm", "-f", new["Id"])
         docker("rename", old["Id"], NAME)
         docker("start", old["Id"])
+        if replacing_menu:
+            for path, previous in originals.items():
+                if previous:
+                    atomic(path, *previous)
+                else:
+                    path.unlink(missing_ok=True)
         raise
     docker("rm", old["Id"])
     print("面板已升级到", rev[:10])
@@ -377,6 +389,7 @@ def menu(args):
         return
     if choice == "3":
         show(local=True)
+        docker("exec", NAME, "flask", "--app", "app", "login-info")
         return
     if choice == "8":
         uninstall()
@@ -385,18 +398,22 @@ def menu(args):
     require(obj, "未找到面板容器")
     if choice == "2":
         update()
-    elif choice == "4":
+    elif choice == "login-info":
+        docker("exec", "-i", obj["Id"], "flask", "--app", "app", "login-info", "--offer")
+    elif choice == "7":
         if input("重置管理员密码并清除登录限制、验证方式和会话？[y/N] ").strip().lower() == "y":
             docker("stop", "-t", TIMEOUT, obj["Id"])
             try:
-                cli(obj["Image"], "bootstrap-admin", "--recover")
+                new_login = cli(obj["Image"], "bootstrap-admin", "--recover", capture=True)
             finally:
                 docker("start", obj["Id"])
             ready(config().get("AZURE_MANAGER_ORIGIN", "").split("https://")[-1])
-            print("面板已就绪，请使用临时密码登录。")
+            print("管理员密码已重置 · 请保存本次登录信息")
+            show()
+            print(new_login.rstrip())
         else:
             print("已取消重置。")
-    elif choice == "5":
+    elif choice == "4":
         setup_access()
     elif choice == "security":
         if args[1] == "5":
@@ -420,7 +437,7 @@ def menu(args):
             docker("exec", obj["Id"], "flask", "--app", "app", "security-policy", "--clear-ip-whitelist")
         else:
             docker("exec", obj["Id"], "flask", "--app", "app", "access-report", args[1])
-    elif choice == "6":
+    elif choice == "5":
         print("面板", obj["State"]["Status"])
         proxy = owned(PROXY, PROXY)
         print("Caddy", proxy["State"]["Status"] if proxy else "未配置")
@@ -428,7 +445,7 @@ def menu(args):
         if address:
             docker("exec", obj["Id"], "flask", "--app", "app", "unlock-ip", "--",
                    str(ipaddress.ip_address(address.strip())))
-    elif choice == "7":
+    elif choice == "6":
         if input("确认已等待任务结束，重启面板？[y/N] ").strip().lower() == "y":
             docker("restart", "-t", TIMEOUT, obj["Id"])
             ready(config().get("AZURE_MANAGER_ORIGIN", "").split("https://")[-1])
@@ -448,7 +465,9 @@ def main(args):
     require(not HOME.is_symlink() and not STATE.is_symlink(), "数据目录异常")
     if not args:
         return helper()["dashboard"](True)
-    if args == ["6"]:
+    if args == ["login-info", "--offer"]:
+        return menu(args)
+    if args == ["5"]:
         return helper()["security"]()
     with open("/run/az100-docker.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

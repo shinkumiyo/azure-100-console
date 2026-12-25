@@ -23,6 +23,53 @@ from azure.core.exceptions import ClientAuthenticationError  # noqa: E402
 
 
 class AppTests(unittest.TestCase):
+    def test_fleet_combined_snapshot_does_not_refresh_or_cross_subscriptions(self):
+        self.login()
+        c = self.add_credential()
+        url = f"/account/{c.id}/vms/data?cached=1&fleet=1"
+        with patch.object(app_module, "azure_credential", side_effect=AssertionError("unexpected network")), \
+                patch.object(app_module, "cached_vm_list", return_value=[]), \
+                patch.object(app_module, "cached_inventory_only", return_value=dict(ips=[], disks=[], errors=[])):
+            self.assertEqual(self.client.get(url, headers={"X-Expected-Subscription": "other"}).status_code, 409)
+            data = self.client.get(url, headers={"X-Expected-Subscription": c.subscription_id}).get_json()
+            self.assertIn("analysis", data["snapshot"])
+            self.assertIn("ttl_days", data["cache"])
+
+    def test_telegram_binds_one_chat_by_code_without_rendering_secrets(self):
+        self.login()
+        code = []
+        def send(token, chat, message):
+            code.append(re.search(r"[0-9]{6}", message)[0])
+            return True
+        token = "12345678:" + "b" * 32
+        with patch.object(app_module.telegram_alerts, "send", side_effect=send), \
+                patch.object(app_module.telegram_alerts.threading.Thread, "start"):
+            res = self.client.post("/telegram", data=dict(command="bind", token=token, chat="12345678",
+                options=["login"], current_password="password", csrf_token=self.csrf_token()))
+            self.assertEqual(res.status_code, 302)
+            self.assertIsNone(app_module.TelegramSettings.query.first())
+            self.client.post("/telegram", data=dict(command="confirm", code=code[0], csrf_token=self.csrf_token()))
+            self.assertNotIn(token, app_module.TelegramSettings.query.one().destination)
+            self.assertNotIn(token, self.client.get("/telegram").get_data(as_text=True))
+            self.client.post("/telegram", data=dict(command="disable", current_password="password", csrf_token=self.csrf_token()))
+            self.assertIsNone(app_module.TelegramSettings.query.first())
+
+    def test_writer_mount_is_bound_to_tenant_and_subscription(self):
+        import json, tempfile
+        if os.name != "posix":
+            self.skipTest("Unix file permissions")
+        c = self.add_credential()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "writers.json"
+            path.write_text(json.dumps({c.subscription_id:dict(tenant_id=c.tenant_id,
+                client_id=str(uuid.uuid4()), client_secret="writer")}))
+            path.chmod(0o600)
+            read = app_module.executor_service.writer_credentials
+            self.assertEqual(read(path, c, lambda *args:args)[2], "writer")
+            c.tenant_id = str(uuid.uuid4())
+            with self.assertRaises(app_module.executor_service.ExecutorError):
+                read(path, c, lambda *args:args)
+
     def test_fleet_cache_queries_are_batched_and_check_subscription(self):
         accounts = [SimpleNamespace(id=i, client_id="c", tenant_id="t", subscription_id=str(i))
                     for i in range(1, 131)]
@@ -1073,6 +1120,9 @@ class AppTests(unittest.TestCase):
             self.assertEqual(payload[:4], b"Rar!")
             with self.assertRaises(InvalidTag):
                 app_module.panel_migration.unpack(app_module, payload, "wrong")
+            damaged = payload[:len(payload)//2]
+            with self.assertRaises((ValueError, InvalidTag)):
+                app_module.panel_migration.unpack(app_module, damaged, secret)
             info = app_module.panel_migration.unpack(app_module, payload, secret)
             self.assertEqual(set(info), {"accounts", "plans", "vm_cache_days", "timezone", "cache"})
             def upload(op, raw=payload):

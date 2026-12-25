@@ -69,7 +69,7 @@ class DockerManagerTests(unittest.TestCase):
     def test_reset_restarts_on_failure(self):
         with patch("builtins.input", return_value="Y"), \
              patch.object(dm, "cli", side_effect=RuntimeError), self.assertRaises(RuntimeError):
-            dm.menu(["4"])
+            dm.menu(["7"])
         self.docker.assert_called_with("start", "abc")
 
     def test_cancel_uninstall(self):
@@ -81,10 +81,10 @@ class DockerManagerTests(unittest.TestCase):
 
     def test_unlock_and_restart(self):
         self.owned.side_effect = [{"State": {"Status": "running"}, "Id": "abc"}, None, self.obj]
-        dm.menu(["6", "192.0.2.1"])
+        dm.menu(["5", "192.0.2.1"])
         self.docker.assert_called_with("exec", "abc", "flask", "--app", "app", "unlock-ip", "--", "192.0.2.1")
         with patch("builtins.input", return_value="y"):
-            dm.menu(["7"])
+            dm.menu(["6"])
         self.ready.assert_called_once()
 
     def test_existing_install_blocked(self):

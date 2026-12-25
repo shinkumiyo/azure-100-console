@@ -25,12 +25,12 @@ def check():
     entry = dm.config()["AZURE_MANAGER_ENTRY"]
     verify_install_summary(output, entry)
     verify(output, entry)
-    subprocess.run([dm.MENU, "6", "192.0.2.10"], check=True)
-    reset = capture(dm.MENU, "4", answer="Y\n")
+    subprocess.run([dm.MENU, "5", "192.0.2.10"], check=True)
+    reset = capture(dm.MENU, "7", answer="Y\n")
     dm.ready()
     login = verify(reset, entry)
     with patch("builtins.input", return_value="y"):
-        dm.menu(["7"])
+        dm.menu(["6"])
     capture("sh", "setup.sh", "local", "upgrade")
     assert dm.config()["AZURE_MANAGER_ENTRY"] == entry
     verify("", entry, login)
@@ -47,7 +47,7 @@ def check():
     assert dm.owned(dm.PROXY, dm.PROXY)["State"]["Running"]
     assert dm.config()["AZURE_MANAGER_ENTRY"] == entry
     print("PASS actual Caddy container, local TLS, HTTPS and public HTTP bindings")
-    assert "安全与登录管理" in capture(dm.MENU, answer="6\n1\n2\n0\n0\n")
+    assert "安全与登录管理" in capture(dm.MENU, answer="5\n1\n2\n0\n0\n")
     capture(dm.MENU, "8", answer="\n")
     assert dm.owned(dm.NAME, dm.NAME)["State"]["Running"]
     with tempfile.TemporaryDirectory() as tmp:

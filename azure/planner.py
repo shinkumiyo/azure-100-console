@@ -313,6 +313,10 @@ def classify_sku_series(sku_name):
 _bundle_locks = [Lock() for _ in range(32)]
 
 
+def region_price_bundle(location, currency_code="USD"):
+    return _fetch_region_price_bundle(location, currency_code)
+
+
 def _fetch_region_price_bundle(location, currency_code="USD"):
     curr = normalize_currency(currency_code)
     with _bundle_locks[hash((curr, location)) % len(_bundle_locks)]:

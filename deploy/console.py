@@ -47,7 +47,7 @@ def show(path):
     base = cfg.get("AZURE_MANAGER_ORIGIN")
     if not base:
         if cfg.get("AZURE_MANAGER_BIND") != "0.0.0.0:7777":
-            print("仅限本机监听（127.0.0.1:7777）。请先选 5 配置 HTTPS（或 5 → 3 开启公网 HTTP），再按 3 查看可访问的安全入口。")
+            print("仅限本机监听（127.0.0.1:7777）。请先选 4 配置 HTTPS（或 4 → 3 开启公网 HTTP），再按 3 查看可访问的安全入口。")
             if sys.stdin.isatty():
                 return
             base = "http://127.0.0.1:7777"
@@ -183,14 +183,17 @@ def access_menu(first, path, apply):
                 return
             apply(*choice)
             if not first:
+                print("\n  " + paint("1;32", "✓ HTTPS 已就绪" if choice[1] else "已启用公网 HTTP"))
                 show(path)
+                if interactive:
+                    subprocess.run([MENU, "login-info", "--offer"], check=True)
         except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
             if not interactive:
                 raise
             print("配置未完成。", exc)
             if isinstance(exc, ValueError):
                 continue
-            print("已返回主菜单。选 3 查看当前入口，选 5 重新配置。")
+            print("已返回主菜单。选 3 查看当前入口，选 4 重新配置。")
             return
         else:
             return
@@ -371,7 +374,7 @@ def security():
             address = input("IP 地址（0 返回） > ").strip()
             if address not in ("", "0"):
                 try:
-                    subprocess.run([MENU, "6", str(ipaddress.ip_address(address))])
+                    subprocess.run([MENU, "5", str(ipaddress.ip_address(address))])
                 except ValueError:
                     print("请输入完整的 IPv4 或 IPv6 地址。")
         elif action in ("1", "2", "4", "5", "6", "7", "8"):
@@ -404,20 +407,20 @@ def draw_menu(docker, version, running, origin, public):
         print("  访问  " + paint("32", "HTTPS") + ("  " if cells(host) + 15 <= width else "\n  ") + host)
     elif public:
         print("  访问  " + paint("1;31", "公网 HTTP · 7777"))
-        print("  " + paint("33", "明文传输，建议选 5 启用 HTTPS"))
+        print("  " + paint("33", "明文传输，建议选 4 启用 HTTPS"))
     else:
-        print("  访问  仅本机  " + paint("33", "选 5 配置域名"))
+        print("  访问  仅本机  " + paint("33", "选 4 配置域名"))
     if not running:
-        print("  " + paint("33", "服务未运行，选 1 检查或选 7 重启。"))
+        print("  " + paint("33", "服务未运行，选 1 检查或选 6 重启。"))
     rule()
     print("  " + paint("1", "面板管理"))
     action_rows((
         ((1, "检查服务状态"), (2, "检查并升级面板")),
-        ((3, "查看登录入口"), (5, "配置 HTTPS / 公网 HTTP")),
-        ((6, "安全与登录管理"), (7, "重启面板")),
+        ((3, "查看登录入口"), (4, "配置 HTTPS / 公网 HTTP")),
+        ((5, "安全与登录管理"), (6, "重启面板")),
     ))
     print("\n  " + paint("1;33", "需确认") + paint("2", "   回车默认取消"))
-    action_rows((((4, "重置密码并清除验证方式"), (8, "完整卸载并删除本机数据")),), danger=(4, 8))
+    action_rows((((7, "重置密码并清除验证方式"), (8, "完整卸载并删除本机数据")),), danger=(7, 8))
     rule()
     print("  [0]  退出")
 
@@ -437,14 +440,16 @@ def dashboard(docker):
         choice = input("  选择 › ").strip() or "0"
         if choice == "0":
             break
-        if choice == "6":
+        if choice == "5":
             security()
-        elif choice in list("1234578"):
+        elif choice in list("1234678"):
             result = subprocess.run([MENU, choice])
             if result.returncode:
                 print(paint("33", "  操作未完成，请查看上方提示。"))
             if result.returncode == 0 and choice == "2" and Path(MENU).exists():
                 os.execv(MENU, [MENU])
+            if sys.stdin.isatty() and choice in ("1", "3", "4", "7"):
+                input("\n  按回车返回主菜单 › ")
         else:
             print("请输入 0 到 8。")
 

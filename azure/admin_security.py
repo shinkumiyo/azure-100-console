@@ -239,6 +239,41 @@ def install(panel):
         AdminSession.query.filter_by(user_id=current_user.id).delete()
         panel.issue_admin_session(current_user._get_current_object())
 
+    @app.cli.command("login-info")
+    @click.option("--offer", is_flag=True)
+    def login_info(offer):
+        """Print a username only. An unclaimed installation can issue a fresh password."""
+        user = User.query.first()
+        if not user:
+            raise click.ClickException("未找到管理员。")
+        p = profile(user)
+        click.echo("  管理员    " + "".join(c for c in user.username if c.isprintable()))
+        if not (p and p.must_change and p.must_rename and not p.passkey and not p.otp):
+            click.echo("  请使用现有登录方式。忘记密码可在主菜单选 7 重置。")
+            return
+        click.echo("  尚未完成首次登录。可使用安装时的临时密码。")
+        if not offer or not click.confirm("  遗失临时密码？重新生成后旧密码立即失效", default=False):
+            return
+        previous = user.password_hash
+        password = secrets.token_urlsafe(24)
+        while not strong_password(password):
+            password = secrets.token_urlsafe(24)
+        fresh = User()
+        fresh.set_password(password)
+        changed = User.query.filter_by(id=user.id, password_hash=previous).filter(
+            SecurityProfile.query.filter_by(user_id=user.id, must_change=True, must_rename=True,
+                                            passkey=None, otp=None).exists()
+        ).update({"password_hash": fresh.password_hash}, synchronize_session=False)
+        if changed != 1:
+            db.session.rollback()
+            raise click.ClickException("账号状态已改变，请重新查看登录入口。")
+        AdminSession.query.delete()
+        db.session.commit()
+        panel.record_security_event("auth", "renew_initial", "本机重新生成首次登录临时密码",
+                                    username=user.username, ip_address="127.0.0.1")
+        click.echo("  新临时密码（仅显示一次）  " + password)
+        click.echo("  首次登录必须修改用户名和密码。")
+
     @app.cli.command("bootstrap-admin")
     @click.option("--recover", is_flag=True, help="Reset password, authentication factors and sessions.")
     def bootstrap_admin(recover):
@@ -262,7 +297,7 @@ def install(panel):
         AdminSession.query.delete()
         panel.LoginLimit.query.delete()
         db.session.commit()
-        if hasattr(panel, "record_security_event"):
+        if recover and hasattr(panel, "record_security_event"):
             panel.record_security_event(
                 "auth",
                 "recover_admin",

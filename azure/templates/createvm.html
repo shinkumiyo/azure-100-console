@@ -148,6 +148,17 @@
     <input type="hidden" name="sku_arch" id="vm-sku-arch" value="{{ values.get('sku_arch', 'x64') }}">
     <input type="hidden" name="with_public_ip_present" value="1">
     <input type="hidden" name="size" id="vm-size-value" value="{{ values.get('size', 'Standard_B2ats_v2') }}">
+    <details class="mb-3">
+        <summary class="fw-semibold" data-en="Deployment presets">开机模板</summary>
+        <p class="small text-secondary mt-2" data-en="Saved in this browser for this subscription. Excludes login details, ports and scripts. Review the estimate before submitting.">仅保存在本浏览器的当前订阅下，不保存登录信息、端口和脚本。应用后请复核报价再提交。</p>
+        <div class="d-flex gap-2 flex-wrap">
+            <select id="preset-list" class="form-select w-auto" aria-label="Templates"></select>
+            <button id="preset-save" type="button" class="btn btn-sm btn-outline-primary" data-en="Save current settings">保存当前配置</button>
+            <button id="preset-apply" type="button" class="btn btn-sm btn-primary" data-en="Apply">应用</button>
+            <button id="preset-remove" type="button" class="btn btn-sm btn-outline-secondary" data-en="Remove">移除</button>
+        </div>
+        <p class="small mt-1" id="preset-status" role="status"></p>
+    </details>
 
     <div class="row app-form-grid">
         <div class="col-md-6">
@@ -645,5 +656,5 @@
 {% block scripts %}
 <link rel="stylesheet" href="{{ url_for('static', filename='deploy.css') }}">
 <script src="{{ url_for('static', filename='coin_sound.js') }}"></script>
-<script src="{{ url_for('static', filename='deploy.js', v=3) }}"></script>
+<script src="{{ url_for('static', filename='deploy.js', v=5) }}"></script>
 {% endblock %}

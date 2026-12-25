@@ -230,6 +230,8 @@
             ], 9000)
             : null;
         const account = section.dataset.account;
+        let snapshot;
+        const headers = {Accept:"application/json", "X-Expected-Subscription":section.dataset.subscription};
         const vmTarget = section.querySelector('.vms');
         const invTarget = section.querySelector('.inventory');
         let vmCount = 0;
@@ -239,8 +241,19 @@
 
         try {
             const vmPath = '/account/' + account + '/vms/data' + (forceRefresh ? '?refresh=1' : '?cached=1');
-            const vmRes = await fetch(vmPath, { cache: 'no-store', headers: { 'Accept': 'application/json' } });
+            const vmRes = await fetch(vmPath + "&fleet=1", {cache:"no-store", headers});
             const vmData = await readPanelJson(vmRes);
+            snapshot = vmData.snapshot;
+            const info = section.querySelector('.fleet-cache-info');
+            info.textContent = "";
+            if (vmData.cache?.synced_at) {
+                const c = vmData.cache;
+                const stamp = new Date(c.synced_at * 1000).toLocaleString();
+                const next = new Date(Date.now() + c.retry_after * 1000).toLocaleTimeString();
+                info.textContent = document.documentElement.lang === 'en'
+                    ? "VM sync " + stamp + " · TTL " + c.ttl_days + "d · " + (c.retry_after ? "Refresh after " + next : "Refresh available")
+                    : "实例同步 " + stamp + " · 有效 " + c.ttl_days + " 天 · " + (c.retry_after ? next + " 后可刷新" : "可刷新");
+            }
             if (!vmRes.ok) throw new Error(vmData.error || 'VM 列表加载失败');
             if (vmData.cached === false) {
                 verdict.textContent = '待同步';
@@ -265,6 +278,7 @@
                     '<thead><tr><th>名称</th><th>IP 地址</th><th>位置</th><th>规格</th><th>状态</th><th class="text-end">操作</th></tr></thead>' +
                     '<tbody>' + vmData.html + '</tbody></table></div>';
                 injectFleetNextInputs(vmTarget);
+                window.FleetTools.rows(section);
             }
             loaded = true;
         } catch (err) {
@@ -286,9 +300,9 @@
 
         try {
             const invPath = '/account/' + account + '/inventory' + (forceRefresh ? '?refresh=1' : '?cached=1');
-            const invRes = await fetch(invPath, { cache: 'no-store', headers: { 'Accept': 'application/json' } });
-            const invData = await readPanelJson(invRes);
-            if (!invRes.ok) throw new Error(invData.error || '附属资源加载失败');
+            const invRes = snapshot ? null : await fetch(invPath, {cache:'no-store', headers});
+            const invData = snapshot || await readPanelJson(invRes);
+            if (invData.error || (invRes && !invRes.ok)) throw new Error(invData.error || '附属资源加载失败');
             if (invData.cached === false) {
                 verdict.textContent = '实例缓存';
                 invTarget.textContent = '同步实例后可查看附属资源。';
@@ -330,6 +344,7 @@
     }
 
     const cards = [...document.querySelectorAll('.fleet-account-card')];
+    window.FleetTools.setup(cards);
     cards.forEach(function (card) {
         const btn = card.querySelector('.refresh');
         if (btn) btn.addEventListener('click', function () { loadAccount(card, true); });
@@ -339,7 +354,7 @@
     const batchProgressEl = document.getElementById('fleet-batch-progress');
     if (refreshAllBtn) {
         refreshAllBtn.addEventListener('click', function () {
-            const queue = cards.filter(card => !card.classList.contains("d-none"));
+            const queue = cards.filter(card => !card.classList.contains("d-none") && !card.querySelector(".fleet-account-body").hidden);
             if (!queue.length) return;
             if (window.AzureSyncProgress) window.AzureSyncProgress.setBusy(refreshAllBtn, true);
             else refreshAllBtn.disabled = true;
@@ -376,9 +391,11 @@
     searchInput?.addEventListener('input', filterCards);
 
     async function worker() {
-        for (const card of cards) {
-            await loadAccount(card, false);
+        let index = 0;
+        async function read() {
+            while (index < cards.length) await loadAccount(cards[index++], false);
         }
+        await Promise.all([read(), read()]);
     }
     worker().then(updateGlobalKpis);
 
@@ -399,6 +416,7 @@
                         row.previousElementSibling.textContent = '最近任务 · ' + row.dataset.action + ' · ' + data.status;
                     }
                     if (data.finished) {
+                        if (data.ip_detail && !row.querySelector(".ip-result")) window.FleetTools.ip(row, data.ip_detail);
                         pending.delete(row);
                         if (data.status === '成功') dirty.add(row.dataset.opCred);
                     }

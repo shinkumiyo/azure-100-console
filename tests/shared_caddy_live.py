@@ -47,7 +47,7 @@ def exercise(menu, binary, uninstall=False):
                 pending = imported.read_text().replace("live-site", "unpublished")
                 imported.write_text(pending)
                 try:
-                    output = capture(menu, "5", answer="1\npanel.custom.test\n")
+                    output = capture(menu, "4", answer="1\npanel.custom.test\n")
                 except subprocess.CalledProcessError as exc:
                     for line in exc.stderr.splitlines():
                         if line.startswith(("未完成配置", "操作未完成", "RuntimeError:")):
@@ -62,7 +62,7 @@ def exercise(menu, binary, uninstall=False):
                 if uninstall:
                     capture(menu, "8", answer="Y\n")
                 else:
-                    capture(menu, "5", answer="3\nY\n")
+                    capture(menu, "4", answer="3\nY\n")
             assert proc.poll() is None and cfg.read_bytes() == original
             assert imported.read_text() == pending
             with patch.dict(os.environ, CURL_CA_BUNDLE=str(ca)):

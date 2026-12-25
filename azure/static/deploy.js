@@ -597,8 +597,54 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     let regionVersion = 0;
+    const scannedRegions = new Set();
+    const presets = document.getElementById("preset-list");
+    const presetStatus = document.getElementById("preset-status");
+    const storageKey = "az100.vm." + form.elements.expected_subscription.value;
+    const msg = (zh, en) => document.documentElement.lang === "en" ? en : zh;
+    let saved = [], applying = null;
+    try {
+        const parsed = JSON.parse(localStorage.getItem(storageKey));
+        if (Array.isArray(parsed)) saved = parsed.filter(p => p && typeof p.name === "string").slice(0, 20);
+    } catch {}
+    function listPresets() {
+        presets.replaceChildren(...saved.map((p, i) => new Option(p.name + " · " + p.location, i)));
+        for (const id of ["preset-remove", "preset-apply"]) document.getElementById(id).disabled = !saved.length;
+    }
+    function storePresets() {
+        listPresets();
+        try {
+            localStorage.setItem(storageKey, JSON.stringify(saved));
+            presetStatus.textContent = msg("已更新本机模板。", "Local presets updated.");
+        } catch { presetStatus.textContent = msg("浏览器无法保存设置。", "Browser storage unavailable."); }
+    }
+    listPresets();
+    document.getElementById("preset-save").onclick = () => {
+        if (checkedRegion !== locEl.value || !sizeHiddenEl.value || saved.length >= 20) {
+            presetStatus.textContent = msg("请先选好机型，最多保存 20 份模板。","Choose a size first. Limit 20 presets.");
+            return;
+        }
+        const name = prompt(msg("模板名称", "Preset name"))?.trim().slice(0,40);
+        if (!name) return;
+        saved.unshift({name, location:locEl.value, sku:sizeHiddenEl.value, mode:currentMode, os:osEl.value,
+            disk:diskEl.value, type:diskTypeEl.value, ipv4:ipEl.checked, ipv6:ipv6El.checked});
+        storePresets();
+    };
+    document.getElementById("preset-remove").onclick = () => { saved.splice(presets.selectedIndex, 1); storePresets(); };
+    document.getElementById("preset-apply").onclick = () => {
+        const p = saved[presets.selectedIndex];
+        if (!p || ![...locEl.options].some(o => o.value === p.location && !o.disabled)) {
+            presetStatus.textContent = msg("模板区域不可用。", "Region unavailable.");
+            return;
+        }
+        locEl.value = p.location;
+        runRegionCheck(false);
+        applying = p;
+        presetStatus.textContent = msg("正在核对区域快照，如无快照请同步后重新应用。","Checking cache. If empty, sync and apply again.");
+    };
     let regionTimer;
     function runRegionCheck(forceRefresh) {
+        applying = null;
         checkedRegion = "";
         lastCuratedSkus = [];
         cachedSpotList = [];
@@ -647,7 +693,8 @@ document.addEventListener("DOMContentLoaded", function () {
             const url = new URL(form.dataset.regionCheckUrl, window.location.origin);
             url.searchParams.set("location", locEl.value);
             url.searchParams.set(forceRefresh ? "refresh" : "cached", "1");
-            const res = await fetch(url.toString(), { headers: { "Accept": "application/json" } });
+            if (!forceRefresh && scannedRegions.has(locEl.value)) url.searchParams.set("fill_prices", "1");
+            const res = await fetch(url.toString(), { headers: { "Accept": "application/json", "X-Expected-Subscription": form.elements.expected_subscription.value } });
             const data = await readPanelJson(res);
             if (version !== regionVersion) return;
             if (!res.ok) throw new Error(data.error || "查询失败");
@@ -788,10 +835,35 @@ document.addEventListener("DOMContentLoaded", function () {
                     sizeHiddenEl.value = otherSizeEl.value || "";
                 }
             }
+            if (applying && applying.location === locEl.value) {
+                const p = applying;
+                applying = null;
+                const card = [...form.querySelectorAll(".sku-card")].find(c => c.dataset.sku === p.sku &&
+                    c.dataset.mode === p.mode && !c.disabled && !c.classList.contains("is-unavailable") && c.dataset.unpriced !== "1");
+                if (!card) {
+                    clearQuote();
+                    sizeHiddenEl.value = "";
+                    form.querySelector('button[type="submit"]').disabled = true;
+                    statusEl.textContent = presetStatus.textContent = msg("模板机型不可用，请手动选择。","Preset size unavailable. Select a size.");
+                    return;
+                }
+                setActiveMode(p.mode);
+                selectSkuCard(card);
+                for (const [el, val] of [[osEl,p.os],[diskTypeEl,p.type],[diskEl,p.disk]]) {
+                    if ([...el.options].some(o=>o.value === val && !o.disabled)) el.value = val;
+                    el.dispatchEvent(new Event("change", {bubbles:true}));
+                }
+                ipEl.checked = p.ipv4 === true;
+                ipv6El.checked = ipEl.checked && p.ipv6 === true;
+                ipEl.dispatchEvent(new Event("change", {bubbles:true}));
+                presetStatus.textContent = msg("请复核系统、磁盘、网络和报价后提交。","Review the OS, disk, network and cost before submitting.");
+                updatePreview();
+            }
             const hasAvailInRegion = availCurated.length > 0 || cachedSpotList.length > 0 || allOtherAvail.length > 0;
             statusEl.textContent = hasAvailInRegion
                 ? ((forceRefresh ? "已同步 " : "本地快照 · ") + locEl.value + " 可用机型与配额")
                 : (locEl.value + " 无任何可用机型/配额，请切换上方其他区域");
+            if (data.prices_missing) statusEl.textContent += " · 暂无本区实时报价，所示价格仅供参考";
             if (regionProg) {
                 regionProg.finish("已完成 " + locEl.value + " 配额与报价同步", 1400);
             }
@@ -1338,7 +1410,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 { at: 84, text: "汇总区域配额与可开机型总览矩阵…" }
             ], 22000);
             try {
-                const res = await fetch(scanBtn.dataset.scanUrl, { headers: { "Accept": "application/json" } });
+                const res = await fetch(scanBtn.dataset.scanUrl, { headers: { "Accept": "application/json", "X-Expected-Subscription": form.elements.expected_subscription.value } });
                 const data = await readPanelJson(res);
                 if (!res.ok) throw new Error(data.error || "扫描失败");
                 scanProg.finish("全区配额汇总完成", 0);
@@ -1474,6 +1546,9 @@ document.addEventListener("DOMContentLoaded", function () {
                 scroll.appendChild(table);
                 card.appendChild(scroll);
                 wrap.appendChild(card);
+                scannedRegions.clear();
+                for (const region of data.regions || []) scannedRegions.add(region.location);
+                if (scannedRegions.has(locEl.value)) runRegionCheck(false);
             } catch (err) {
                 scanProg.fail(err.message || "扫描失败");
             } finally {
@@ -2176,7 +2251,8 @@ document.addEventListener("DOMContentLoaded", function () {
                 const subId = form.elements.expected_subscription ? form.elements.expected_subscription.value : "";
                 const mode = data.auth_mode || "none";
                 const grantParams = (data.grant_params && typeof data.grant_params === "object") ? data.grant_params : {};
-                const token = await window.AzureSecurity.promptAuth({
+                const authorize = mode === "passkey" ? window.AzureSecurity.requestGrant : window.AzureSecurity.promptAuth;
+                const token = await authorize({
                     action: "create_vm",
                     credential_id: Number(form.dataset.credentialId || 0),
                     subscription_id: subId,

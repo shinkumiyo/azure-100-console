@@ -1,6 +1,17 @@
 # Web 与 Azure 执行服务隔离设计（P0-1）
 
-> **实验性功能。** 标准安装使用单进程。当前 Web 仍需读取凭据和主密钥，执行端独立数据库只存储策略与授权消费记录。示例部署尚未实现凭据隔离，不要将它作为生产密钥保护方案。不要通过放宽数据库、密钥或 socket 的公共访问权限来解决连接问题。
+> **实验性功能。** 标准安装使用单进程。独立执行器可额外加载专用写入凭据。只有把 Web 中的授权换成真正只读的服务主体，并隔离文件权限后，Web 才无法直接读取写入密钥。面板仍持有读取权限、管理员会话和操作审批数据，执行服务也仍信任来自 Web 数据库的审批记录。
+
+### 配置独立写入凭据
+
+1. 为同一租户准备两个不同的服务主体。面板只导入 Reader 账号。已有微软令牌或可写账号需先在 Azure 撤销写权限。不要把写入账号导入面板。
+2. 执行服务使用独立的系统身份。仅在执行端设置 `AZURE_MANAGER_WRITER_FILE=/var/lib/azure-exec/writers.json` 和 `AZURE_MANAGER_EXECUTOR_DB=/var/lib/azure-exec/policy.db`。凭据文件归执行用户所有，权限 0600，目录 0700。以小写订阅 UUID 为键，值为含 `tenant_id`、`client_id`、`client_secret` 的对象。可配置多个订阅。缺失或租户不符会拒绝任务，不回退到 Web 账号。
+3. 两个进程需要访问同一个面板数据库与面板主密钥，供执行端核验审批及写入任务结果。将 `AZURE_MANAGER_DATABASE_URI` 显式指向该数据库，两个进程的 `AZURE_MANAGER_EXECUTOR_SOCKET` 指向同一 Unix socket。可在执行端设置 `AZURE_MANAGER_SOCKET_GROUP` 为双方所属的专用组，仅放行该组连接。不要把执行器的策略库或凭据目录挂载给 Web。
+4. 原生服务需按实际目录调整 systemd 的读写路径。Docker 仅在执行容器挂载写入凭据，使用不同 UID。示例配置仅供手工集成，不会自动创建这些授权或迁移密钥。迁移时单独配置执行服务，网页备份不会包含写入文件。
+
+### Optional writer credentials
+
+Use separate Reader and writer service principals in one tenant. Import only the Reader into the panel. Set `AZURE_MANAGER_WRITER_FILE` only in the executor to an owner-only JSON file keyed by lowercase subscription UUID. Each value contains `tenant_id`, `client_id` and `client_secret`. Use a private `AZURE_MANAGER_EXECUTOR_DB` for the policy ledger. Both processes still need the same panel database and panel key for approvals and task results. Restrict socket access with `AZURE_MANAGER_SOCKET_GROUP` and a dedicated group. The Web process still supplies approval records. This experimental configuration requires manual provisioning and separate backups of the writer file.
 
 ## 1. 目标与边界
 

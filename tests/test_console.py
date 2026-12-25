@@ -33,7 +33,7 @@ class MenuTests(unittest.TestCase):
         apply = Mock(side_effect=[ValueError("Invalid"), None])
         with patch.object(console.sys.stdin, "isatty", return_value=True), \
              patch.object(console, "proxy_plan", return_value=("new", "", None)), \
-             patch.object(console, "show") as show, patch("builtins.print"), \
+             patch.object(console, "show") as show, patch("builtins.print"), patch.object(subprocess, "run"), \
              patch("builtins.input", side_effect=["3", "", "1", "invalid", "1", "panel.example.org", "0"]):
             console.access_menu(False, "env", apply)
         self.assertEqual(apply.call_count, 2)

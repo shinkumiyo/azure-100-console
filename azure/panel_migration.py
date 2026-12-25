@@ -150,7 +150,7 @@ def install(panel):
         try:
             if action == "create":
                 secret = request.form.get("backup_password", "")
-                if not admin_security.strong_password(secret) or secret == password:
+                if not admin_security.strong_password(secret) or current_user.validate_password(secret):
                     return back("请使用不同于登录密码的强备份密码")
                 if secret != request.form.get("backup_confirm"):
                     return back("两次输入的备份密码不一致")

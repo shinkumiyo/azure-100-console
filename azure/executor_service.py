@@ -17,6 +17,8 @@ import re
 import signal
 import socket
 import socketserver
+import stat
+import uuid
 import sqlite3
 import sys
 import time
@@ -435,14 +437,21 @@ def create_tcp_server(host, port, db_path, handler_fn, tcp_secret, executor_db_p
 def run_unix_server(socket_path, db_path, handler_fn, executor_db_path=None):
     path = Path(socket_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.parent.chmod(0o700)
+    group = os.environ.get("AZURE_MANAGER_SOCKET_GROUP")
+    if group:
+        import grp
+        gid = grp.getgrnam(group).gr_gid
+        os.chown(path.parent, -1, gid)
+    path.parent.chmod(0o710 if group else 0o700)
     if path.exists():
         path.unlink()
     server = socketserver.ThreadingUnixStreamServer(
         str(path),
         _make_handler(db_path, handler_fn, executor_db_path=executor_db_path),
     )
-    os.chmod(str(path), 0o600)
+    if group:
+        os.chown(path, -1, gid)
+    os.chmod(str(path), 0o660 if group else 0o600)
 
     def _stop(_sig, _frame):
         raise KeyboardInterrupt
@@ -457,10 +466,35 @@ def run_unix_server(socket_path, db_path, handler_fn, executor_db_path=None):
         path.unlink(missing_ok=True)
 
 
+def writer_credentials(path, record, factory):
+    """Read a fixed, owner-only mount in the executor. Never accept a path over IPC."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > 1048576
+                or info.st_uid not in (0, os.geteuid())):
+            raise ExecutorError("执行凭据文件权限或类型不正确", 403)
+        try:
+            mapping = json.load(stream)
+            writer = mapping[str(uuid.UUID(record.subscription_id))]
+            tenant = str(uuid.UUID(writer["tenant_id"]))
+            client = str(uuid.UUID(writer["client_id"]))
+            secret = writer["client_secret"]
+            if (tenant != record.tenant_id.lower() or record.auth_type != "service_principal"
+                    or client == record.client_id.lower() or not isinstance(secret, str) or not secret):
+                raise ValueError
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise ExecutorError("当前订阅缺少独立写入凭据或租户不匹配", 403) from None
+    return factory(tenant, client, secret)
+
+
 def _default_azure_handler(req):
     """Run an allowlisted Azure operation using executor-owned credentials and DB."""
     # Lazy import keeps unit tests lightweight and avoids loading Flask inside the IPC loop unnecessarily.
     import app as panel
+    writer_file = os.environ.get("AZURE_MANAGER_WRITER_FILE", "")
+    if writer_file:
+        panel.executor_writer_file = writer_file
     with panel.app.app_context():
         record = panel.Credential.query.get(req["credential_id"])
         if not record or record.subscription_id.lower() != req["subscription_id"].lower():
@@ -551,4 +585,7 @@ if __name__ == "__main__":
         sys.exit("Executor currently requires sqlite:/// AZURE_MANAGER_DATABASE_URI")
     db_file = db_uri[len("sqlite:///"):]
     exec_db_env = os.environ.get("AZURE_MANAGER_EXECUTOR_DB", "").strip() or None
+    if os.environ.get("AZURE_MANAGER_WRITER_FILE") and (
+            not exec_db_env or Path(exec_db_env).resolve() == Path(db_file).resolve()):
+        sys.exit("独立写入凭据需要独立的执行策略数据库。")
     run_unix_server(sock_env, db_file, _default_azure_handler, executor_db_path=exec_db_env)

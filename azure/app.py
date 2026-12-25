@@ -26,6 +26,7 @@ from pathlib import Path
 from flask import g, has_app_context
 import string
 import time
+PROCESS_STARTED = time.monotonic()
 import uuid
 from math import ceil, isfinite
 from concurrent.futures import ThreadPoolExecutor
@@ -454,7 +455,19 @@ class User(db.Model, UserMixin):
         )
 
 
+class EntryState(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    digest = db.Column(db.String(64), nullable=False)
+
+
+class TaskBinding(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    subscription = db.Column(db.String(60), nullable=False)
+    checked_at = db.Column(db.DateTime)
+
+
 class OperationLog(db.Model):
+    __table_args__ = (db.Index("ix_operation_target", "credential_id", "status", "created_at"),)
     id = db.Column(db.Integer, primary_key=True)
     credential_id = db.Column(db.Integer, nullable=True)
     account = db.Column(db.String(120), nullable=False)
@@ -698,6 +711,17 @@ def ensure_database_schema():
     with app.app_context():
         db.create_all()
         ensure_security_policy_schema()
+        for index in OperationLog.__table__.indexes:
+            index.create(db.engine, checkfirst=True)
+        entry = os.environ.get("AZURE_MANAGER_ENTRY")
+        if entry:
+            digest = hashlib.sha256(entry.encode()).hexdigest()
+            previous = db.session.get(EntryState, 1)
+            if not previous or previous.digest != digest:
+                AdminSession.query.delete()
+                OperationGrant.query.delete()
+                db.session.merge(EntryState(id=1, digest=digest))
+                db.session.commit()
         security_columns = {c["name"] for c in inspect(db.engine).get_columns("security_profile")}
         if "setup_pending" not in security_columns:
             with db.engine.begin() as connection:
@@ -712,9 +736,11 @@ def ensure_database_schema():
                 db.session.add(SecurityProfile(user_id=existing.id, must_change=True))
                 AdminSession.query.delete()
                 db.session.commit()
-        if not {"unlock-ip", "access-report", "security-policy", "rotate-master-key", "executor_service.py"}.intersection(
+        if not {"unlock-ip", "access-report", "security-policy", "rotate-master-key", "login-info", "bootstrap-admin", "executor_service.py"}.intersection(
                 Path(arg).name for arg in sys.argv):
             mark_interrupted_operations()
+        if "login-info" in sys.argv:
+            return
         for cached in ApiCache.query.filter(or_(ApiCache.key.startswith("op_audit:", autoescape=True),
                                                ApiCache.key.startswith("deploy_receipts:", autoescape=True))).yield_per(100):
             try:
@@ -817,6 +843,9 @@ def _persist_msal_cache(credential_id, new_cache_json, previous):
     except Exception:
         app.logger.exception("保存刷新后的 Azure 令牌缓存失败")
         return previous
+
+
+executor_writer_file = None
 
 
 def azure_credential(credential_record):
@@ -990,13 +1019,13 @@ def pace_manual_requests():
         return None
     if not current_user.is_authenticated:
         return None
-    if request.method == "POST" and "credential_id" in (request.view_args or {}):
+    if (request.method == "POST" or request.headers.get("X-Expected-Subscription")) and "credential_id" in (request.view_args or {}):
         expected = request.form.get("expected_subscription") or request.headers.get("X-Expected-Subscription")
         if expected:
             record = Credential.query.get_or_404(request.view_args["credential_id"])
             if expected.lower() != record.subscription_id.lower():
                 message = "订阅绑定已改变，请刷新页面后重试。"
-                if request.is_json or request.headers.get("X-CSRFToken"):
+                if request.is_json or request.headers.get("X-CSRFToken") or request.method == "GET":
                     return jsonify(error=message), 409
                 return render_template("500.html", message=message), 409
     is_refresh = request.args.get("refresh") == "1"
@@ -1080,6 +1109,8 @@ def cached_inventory_only(credential_record):
 
 
 def get_cached_inventory(credential_record, force_refresh=False):
+    with inventory_cache_lock:
+        prior = inventory_cache.get(credential_record.id)
     signature = vm_cache_signature(credential_record)
     if not force_refresh:
         cached = cached_inventory_only(credential_record)
@@ -1100,7 +1131,9 @@ def get_cached_inventory(credential_record, force_refresh=False):
     with inventory_cache_lock:
         lock = inventory_query_locks.setdefault(credential_record.id, Lock())
     with lock:
-        if not force_refresh:
+        with inventory_cache_lock:
+            joined = inventory_cache.get(credential_record.id) is not prior
+        if not force_refresh or joined:
             cached = cached_inventory_only(credential_record)
             if cached is not None:
                 return cached
@@ -1135,9 +1168,12 @@ region_locks = {}
 
 def get_cached_region_availability(credential_record, location, force_refresh=False):
     with region_availability_lock:
+        prior = region_availability_cache.get((credential_record.id, location))
         lock = region_locks.setdefault((credential_record.id, location), Lock())
     with lock:
-        return _read_region(credential_record, location, force_refresh)
+        with region_availability_lock:
+            joined = region_availability_cache.get((credential_record.id, location)) is not prior
+        return _read_region(credential_record, location, force_refresh and not joined)
 
 
 def _read_region(credential_record, location, force_refresh):
@@ -1250,6 +1286,8 @@ def cached_vm_list(credential_record, now, cache_seconds):
 
 
 def get_cached_vm_list(credential_record, cache_days, force_refresh=False):
+    with vm_cache_lock:
+        prior = vm_cache.get(credential_record.id)
     cache_seconds = cache_days * SECONDS_PER_DAY
     if not force_refresh:
         cached = cached_vm_list(credential_record, time.monotonic(), cache_seconds)
@@ -1257,7 +1295,9 @@ def get_cached_vm_list(credential_record, cache_days, force_refresh=False):
             return cached
 
     with vm_query_lock(credential_record.id):
-        if not force_refresh:
+        with vm_cache_lock:
+            joined = vm_cache.get(credential_record.id) is not prior
+        if not force_refresh or joined:
             cached = cached_vm_list(credential_record, time.monotonic(), cache_seconds)
             if cached is not None:
                 return cached
@@ -1552,6 +1592,8 @@ def create_operation_log(credential_record, action, target):
         detail="任务等待执行",
     )
     db.session.add(operation_log)
+    db.session.flush()
+    db.session.add(TaskBinding(id=operation_log.id, subscription=credential_record.subscription_id.lower()))
     db.session.commit()
     return operation_log.id
 
@@ -1563,7 +1605,10 @@ def update_operation_log(log_id, status, detail, finished=False):
     operation_log.status = status
     operation_log.detail = detail[:2000]
     operation_log.finished_at = datetime.utcnow() if finished else None
+    label = operation_log.action if operation_log.action in ("更换 IP", "创建 VM", "停止 VM", "启动 VM", "删除资源组") else "云端任务"
     db.session.commit()
+    if finished:
+        notify("tasks", f"#{log_id} {label} · " + ("成功" if status == "成功" else "未成功，请查看任务记录"))
 
 
 def _save_op_audit(log_id, payload):
@@ -1985,7 +2030,11 @@ def run_operation(log_id, credential_id, operation, args, kwargs=None, expected_
                     _, before_analysis = cached_planner_summary(credential_record)
                 except Exception:
                     before_analysis = None
-            credential = azure_credential(credential_record)
+            if executor_writer_file:
+                credential = executor_service.writer_credentials(executor_writer_file, credential_record,
+                                                                  function.create_credential_object)
+            else:
+                credential = azure_credential(credential_record)
             prev_cb = getattr(function._deploy_progress_local, "cb", None)
             if is_vm_create:
                 function._deploy_progress_local.cb = on_deploy_progress
@@ -1999,10 +2048,16 @@ def run_operation(log_id, credential_id, operation, args, kwargs=None, expected_
         except Exception as error:
             clear_vm_cache(credential_id)
             clear_inventory_cache(credential_id)
+            if isinstance(error, ClientAuthenticationError) or "AADSTS7000222" in str(error):
+                notify("tasks", f"订阅 #{credential_id} 验证失败，请检查 Azure 授权是否过期。")
             app.logger.error("任务日志 %s 执行失败 (%s)", log_id, type(error).__name__)
             err_text = task_error_detail(error)
             if is_vm_create and len(args) >= 4 and args[3]:
                 err_text = err_text.replace(str(args[3]), "[已隐藏]")
+            if is_vm_create and expected_identity and "credential_record" in locals() and credential_record and (
+                    vm_cache_signature(credential_record), credential_record.auth_type) == expected_identity:
+                report = reconcile.inspect_group(sys.modules[__name__], credential_record, target)
+                err_text = err_text[:1300] + " · " + report
             steps[1].update(status="fail", at=format_local_datetime(datetime.now(timezone.utc)), note=err_text[:240])
             if is_vm_create and len(args) >= 5:
                 miss_reason = _capacity_miss_reason(err_text)
@@ -2139,6 +2194,12 @@ def queue_operation(credential_record, action, target, operation, args, kwargs=N
         )
         if previous.filter(OperationLog.status.in_(ACTIVE_TASK_STATUSES)).first():
             raise pacing.CloudBusy(f"{target} 已有待完成任务，请查看任务日志。")
+        if action == "创建 VM":
+            interrupted = previous.filter_by(action=action).order_by(OperationLog.id.desc()).first()
+            if interrupted and interrupted.status == "中断":
+                state = db.session.get(TaskBinding, interrupted.id)
+                if state and not state.checked_at:
+                    raise pacing.CloudBusy("上次开机中断，正在核对资源。请勿重复提交。")
         cooldown = 300 if action == "更换 IP" else 30
         cutoff = datetime.utcnow() - timedelta(seconds=cooldown)
         if previous.filter(OperationLog.action == action, OperationLog.created_at > cutoff).first():
@@ -2597,6 +2658,8 @@ def register_login_failure(ip_address, account_key, now=None):
                 retry = max(duration, retry)
             row.expires = max(now + window, row.locked_until)
         db.session.commit()
+        if retry:
+            notify("login", f"多次验证失败，登录限制已生效。来源 IP {ip_address}")
         return retry
 
 
@@ -2652,6 +2715,10 @@ def record_login_audit(username, ip_address, status, detail):
         if cutoff is not None:
             LoginAudit.query.filter(LoginAudit.id <= cutoff).delete(synchronize_session=False)
         db.session.commit()
+        if detail in ("登录成功", "Passkey 登录") or status == "失败":
+            notify("login", ("验证失败" if status == "失败" else "管理员登录成功") + f" · IP {ip_address}")
+        elif detail == "已更改验证方式":
+            notify("security", "登录验证方式已更改。")
     except Exception:
         db.session.rollback()
         app.logger.exception("写入登录审计失败")
@@ -2764,7 +2831,16 @@ def storage_summary():
                 backups.append({"name": item.name, "size": f"{item.stat().st_size / 1048576:.2f} MB"})
             except FileNotFoundError:
                 continue
+    cache_bytes = db.session.query(db.func.sum(db.func.length(db.cast(ApiCache.payload_json, db.LargeBinary)))).scalar() or 0
+    revision = Path(__file__).resolve().parents[1] / "REVISION"
+    version = revision.read_text().strip()[:10] if revision.is_file() else os.getenv("AZ100_REVISION", "dev")[:10]
     return dict(engine=db.engine.dialect.name, enabled=bool(path), backups=backups,
+                uptime=int((time.monotonic() - PROCESS_STARTED) / 60), version=version,
+                interrupted=OperationLog.query.filter_by(status="中断").count(),
+                recent_failures=LoginAudit.query.filter(LoginAudit.status == "失败",
+                    LoginAudit.created_at >= datetime.utcnow() - timedelta(hours=24)).count(),
+                isolated=executor_client is not None,
+                cache_size=f"{cache_bytes / 1048576:.2f} MB",
                 size=f"{path.stat().st_size / 1048576:.2f} MB" if path else "—",
                 rows=ApiCache.query.count(), accounts=Credential.query.count())
 
@@ -2878,6 +2954,8 @@ def system_settings():
                 else:
                     db.session.commit()
                 flash("账号安全设置已更新")
+                if username_changed or password_changed:
+                    notify("security", "管理员用户名或密码已更改。")
                 return redirect(url_for("system_settings", tab="account"))
         else:
             errors["account"].append("设置类型无效，请刷新页面后重试")
@@ -2899,6 +2977,7 @@ def system_settings():
         audit_pagination=audit_pagination,
         online_sessions=active_sessions_for(current_user),
         security_events=SecurityEvent.query.order_by(SecurityEvent.id.desc()).limit(50).all(),
+        audit_label=audit_labels.label,
     )
 
 
@@ -3314,17 +3393,29 @@ def vm_list_data(credential_id):
             error,
             context="读取账号 {} 的 VM 列表失败".format(credential_record.id),
         )), 502
-    return jsonify(
-        html=render_template("_vm_rows.html", vms=vms, credential=credential_record),
-        count=len(vms),
-    )
+    payload = dict(html=render_template("_vm_rows.html", vms=vms, credential=credential_record), count=len(vms))
+    if request.args.get("fleet") == "1":
+        if request.args.get("cached") == "1":
+            response = app.make_response(fleet_inventory(credential_id))
+            payload["snapshot"] = response.get_json(silent=True) if response.is_json else {"cached": False}
+        now = time.monotonic()
+        with vm_cache_lock:
+            stamp = (vm_cache.get(credential_id) or {}).get("created_at")
+        with refresh_lock:
+            wait = max(refresh_times.get((ep, credential_id), 0) for ep in ("vm_list_data", "fleet_inventory"))
+        payload["cache"] = dict(synced_at=int(time.time() - now + stamp) if stamp else None,
+                                ttl_days=user_vm_cache_days(), retry_after=max(0, ceil(wait - now), _arm_cooldown_remaining(credential_id)))
+    return jsonify(payload)
 
 
 @app.route("/account/<int:credential_id>/operations/<int:operation_id>/status")
 @login_required
 def task_status(credential_id, operation_id):
     job = OperationLog.query.filter_by(id=operation_id, credential_id=credential_id).first_or_404()
-    return jsonify(status=job.status, finished=job.status not in ACTIVE_TASK_STATUSES)
+    result = dict(status=job.status, finished=job.status not in ACTIVE_TASK_STATUSES)
+    if job.action == "更换 IP" and job.status == "成功":
+        result["ip_detail"] = job.detail
+    return jsonify(result)
 
 
 @app.route("/account/<int:credential_id>/vm/change-ip/<int:operation_id>/status")
@@ -3545,6 +3636,8 @@ def cost_overview_data(credential_id):
 
 
 def after_vm_action(credential_id, operation_id):
+    if request.headers.get("X-Fleet-Batch") == "1":
+        return jsonify(ok=True, operation_id=operation_id)
     target = safe_next_url(url_for("vm_list", credential_id=credential_id, operation_id=operation_id))
     if target == "/fleet":
         session["fleet_operation"] = operation_id
@@ -4022,20 +4115,31 @@ def region_availability_check(credential_id):
         return jsonify(error="无效的区域代码"), 400
     try:
         if cache_only:
-            availability, ok = _l2_cache_get(f"region:{record.id}:{location}",
-                                             vm_cache_signature(record), cache_ttl("region"))
-            if not ok or not availability:
+            signature = vm_cache_signature(record)
+            ttl = cache_ttl("region")
+            with region_availability_lock:
+                memo = region_availability_cache.get((record.id, location)) or {}
+                availability = (memo.get("data") if memo.get("signature") == signature
+                                and time.monotonic() - memo["created_at"] < ttl else None)
+            if not availability:
+                availability, valid = _l2_cache_get(f"region:{record.id}:{location}", signature, ttl)
+                if not valid:
+                    return jsonify(cached=False)
+            if not availability:
                 return jsonify(cached=False)
             bundle_key = planner.price_bundle_key(location, plan_curr)
-            bundle = (
-                _planner_l2_load(bundle_key, planner.PRICE_CACHE_SECONDS)
-                or _planner_l2_load(bundle_key, 30 * 86400)
-                or {}
-            )
+            bundle = _planner_l2_load(bundle_key, planner.PRICE_CACHE_SECONDS)
+            if not bundle and request.args.get("fill_prices") == "1" and (not allowed_locs or location in allowed_locs):
+                # The matrix already queried ARM. Fetch only the missing regional retail bundle.
+                try:
+                    cheap, spot = planner.region_price_bundle(location, plan_curr)
+                    if cheap or spot:
+                        bundle = {"cheap": cheap, "spot": spot}
+                except Exception:
+                    app.logger.warning("区域报价暂不可用，继续展示缓存配额")
+            bundle = bundle or _planner_l2_load(bundle_key, 30 * 86400) or {}
             live_prices = dict(bundle.get("cheap") or {})
             spot_prices = dict(bundle.get("spot") or {})
-            if not live_prices and not spot_prices:
-                return jsonify(cached=False)
         else:
             def with_context(fn, *args, **kwargs):
                 with app.app_context():
@@ -4221,6 +4325,7 @@ def region_availability_check(credential_id):
             policy_allowed=is_full_region or (location in allowed_locs),
             quotas=availability.get("quotas") or [],
             quota_summary=quota_summary,
+            prices_missing=not live_prices and not spot_prices,
             budget=budget_payload,
             skus=curated_rows,
             spot_bargains=spot_bargains[:60],
@@ -4580,11 +4685,31 @@ def delete_orphan_ip(credential_id):
     return redirect(safe_next_url(url_for("fleet_overview")))
 
 
+import audit_labels
+import telegram_alerts
+import reconcile
+
 executor_client = executor_service.ExecutorClient.from_env()
 admin_security.install(sys.modules[__name__])
 security_policy.install(sys.modules[__name__])
 panel_migration.install(sys.modules[__name__])
+telegram_alerts.install(sys.modules[__name__])
 ensure_database_schema()
+
+
+_recovery_pending = True
+
+
+@app.before_request
+def resume_read_only_checks():
+    global _recovery_pending
+    if _recovery_pending and current_user.is_authenticated:
+        with operation_lock:
+            if _recovery_pending:
+                _recovery_pending = False
+                if db.session.query(TaskBinding.id).join(OperationLog, TaskBinding.id == OperationLog.id).filter(
+                        OperationLog.status == "中断", TaskBinding.checked_at.is_(None)).first():
+                    task_executor.submit(reconcile.schedule, sys.modules[__name__])
 
 
 if __name__ == "__main__":

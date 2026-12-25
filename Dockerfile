@@ -2,6 +2,8 @@ FROM python:3.12-slim-bookworm
 
 ENV TZ=Asia/Shanghai
 ENV FLASK_APP=/opt/azure/app.py
+ARG AZ100_REVISION=dev
+ENV AZ100_REVISION=$AZ100_REVISION
 ENV AZURE_MANAGER_DATABASE_URI=sqlite:////root/azure/database.db
 ENV PYTHONPATH=/opt/azure
 WORKDIR /root/azure

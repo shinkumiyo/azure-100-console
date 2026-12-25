@@ -178,13 +178,22 @@
                 <a class="btn btn-sm btn-light border text-nowrap" id="ev-portal-link" href="https://portal.azure.com/" target="_blank" rel="noopener noreferrer">
                     核对 Azure 免费用量 <i class="bi bi-box-arrow-up-right ms-1" aria-hidden="true"></i>
                 </a>
-                <button class="btn btn-sm btn-primary text-nowrap d-none" type="button" id="confirm-free-reset-btn">
-                    <i class="bi bi-check2-circle me-1" aria-hidden="true"></i>
-                    采用赠金到期日设为免费截止日
-                </button>
+                <button class="btn btn-outline-primary" type="button" id="edit-free-expiry" data-en="Edit end date">修改截止日</button>
+            </div>
+            <div id="free-expiry-prompt" class="d-none w-100 border-top pt-3">
+                <strong data-en="Confirm when your free benefits end">请确认免费权益截止日</strong>
+                <p class="small mt-1 mb-2" data-en="Free benefits and student credit can expire on different dates. Check the portal before using this date for estimates.">免费权益和赠金可能在不同日期到期。请先到 Azure 核对，日期相同再采用下方日期。确认只影响面板试算。</p>
+                <button class="btn btn-primary px-4 py-2" type="button" id="confirm-free-reset-btn"></button>
+                <span id="free-confirm-message" class="small text-danger ms-2" role="alert"></span>
             </div>
         </section>
         <div id="snapshot-time" class="small text-body-secondary"></div>
+        <div id="bill-difference" hidden class="alert alert-warning small my-2"></div>
+        <details class="planner-panel my-2">
+            <summary class="fw-semibold" data-en="This month’s remaining free compute hours">本月免费算力还够用吗？</summary>
+            <p class="small text-secondary mt-2" data-en="Enter hours already used from Azure. Stored in this browser per subscription and UTC month. This estimate assumes the current machines keep running. It does not change your monthly plan or verify eligibility.">请从 Azure 免费用量填入本月已用小时。按订阅和 UTC 月份保存在本浏览器。假设当前实例持续运行，单独估算本月剩余时段，不改变月预算，也不代表官方资格。</p>
+            <div id="remaining-hours"></div>
+        </details>
         <div class="planner-stat-grid">
             <div class="planner-stat-card">
                 <div class="kpi-label">日均预算</div>
@@ -294,5 +303,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='planner.js') }}"></script>
+<script src="{{ url_for('static', filename='planner.js') }}?v=expiry2"></script>
 {% endblock %}

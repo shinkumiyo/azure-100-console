@@ -1,6 +1,9 @@
 {% extends 'base.html' %}
 
 {% block content %}
+{% if not pagination.total %}
+<div class="alert alert-info mb-3" data-en="First connection · Sign in with Microsoft, verify the subscription ID, then open Instances and sync once. This does not create any resources.">首次接入 · 点击「登录 Azure 获取令牌」，在微软页面授权，核对订阅 ID 后导入。再去「实例管理」同步一次，这一步不会创建资源。</div>
+{% endif %}
 {% set modal_values = account_modal['values'] if account_modal else {} %}
 {% set edit_mode = account_modal and account_modal.mode == 'edit' %}
 

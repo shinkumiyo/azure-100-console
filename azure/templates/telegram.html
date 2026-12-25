@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}Telegram Bot · Azure 100 Console{% endblock %}
+{% block content %}
+<div class="app-page-header mb-4">
+  <div><h1 class="app-page-title"><i class="bi bi-telegram text-primary"></i> Telegram Bot</h1>
+  <p class="app-page-subtitle" data-en="Notifications only. The bot cannot run commands. Your token and chat ID are encrypted and excluded from exports.">只发送通知，机器人无法执行操作。Token 和会话 ID 加密保存，不随备份迁移。</p></div>
+  {% if configured %}<span class="badge text-bg-success" data-en="Connected">已绑定</span>{% endif %}
+</div>
+{% if not secure %}
+<div class="alert alert-danger" data-en="Configure HTTPS before connecting a bot.">请先配置 HTTPS 再绑定机器人。</div>
+{% else %}
+{% if pending %}
+<form method="post" class="glass-subpanel p-4 mb-3">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label for="telegram-code" class="form-label" data-en="Enter the six-digit code sent to the chat within three minutes.">请输入 Telegram 收到的六位验证码，3 分钟内有效。</label>
+  <div class="input-group"><input id="telegram-code" required pattern="[0-9]{6}" name="code" autocomplete="one-time-code" inputmode="numeric" class="form-control">
+  <button class="btn btn-primary" name="command" value="confirm" data-en="Confirm chat ID">确认绑定</button></div>
+</form>
+{% endif %}
+<form id="telegram-form" method="post" class="glass-subpanel p-4" autocomplete="off">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<div class="row g-4">
+ <div class="col-lg-6">
+  <h2 class="h5" data-en="Connect a chat">绑定会话</h2>
+  <p class="small" data-en="Create a bot with @BotFather. Open its chat and send /start. Enter its token and your numeric chat ID. Only bind a chat you control.">通过 @BotFather 创建机器人，打开与它的会话并发送 /start。填入 Token 和数字会话 ID，只绑定你控制的会话。</p>
+  {% if configured %}<p class="small text-success" data-en="Leave both fields blank unless you are changing the destination.">仅在更换机器人或会话时填写以下两项。</p>{% endif %}
+  <label class="d-block mb-3">Bot Token<input name="token" type="password" maxlength="160" autocomplete="new-password" class="form-control mt-1"></label>
+  <label class="d-block">Chat ID<input name="chat" maxlength="20" class="form-control mt-1"></label>
+ </div>
+ <div class="col-lg-6">
+  <h2 class="h5" data-en="Events">通知内容</h2>
+  {% for k, names in options.items() %}
+  <label class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" name="options" value="{{ k }}" {% if k in selected %}checked{% endif %}><span data-en="{{ names[1] }}">{{ names[0] }}</span></label>
+  {% endfor %}
+  <div class="small text-secondary">{{ tz }} · <span data-en="Includes sign-in IPs. Daily checks use saved plans only.">登录提醒包含来源 IP。每日检查只读取已保存的规划。</span></div>
+ </div>
+</div>
+<div class="border-top pt-3 mt-4">
+ {% if auth_mode != 'passkey' %}
+ <label class="mb-2"><span data-en="Administrator password">当前管理员密码</span><input required type="password" name="current_password" autocomplete="current-password" class="form-control"></label>
+ {% if auth_mode == 'totp' %}<label><span data-en="Authenticator code">验证器动态码</span><input required name="otp" pattern="[0-9]{6}" autocomplete="one-time-code" class="form-control"></label>{% endif %}
+ {% endif %}
+ <div class="grant-error small text-danger" role="alert"></div>
+ <div class="d-flex flex-wrap gap-2 mt-2">
+ {% if configured %}
+ <button class="btn btn-primary" name="command" value="save" data-en="Save preferences">保存通知偏好</button>
+ <button class="btn btn-outline-primary" name="command" value="test" data-en="Send test">发送测试消息</button>
+ {% endif %}
+ <button class="btn {{ 'btn-outline-secondary' if configured else 'btn-primary' }}" name="command" value="bind" data-en="Send binding code">发送绑定验证码</button>
+ {% if configured %}<button class="btn btn-outline-danger ms-auto" name="command" value="disable" data-en="Disconnect and delete token">解除绑定并删除凭据</button>{% endif %}
+ </div>
+</div>
+</form>
+{% endif %}
+{% endblock %}

@@ -114,7 +114,7 @@ def check_ports():
                                          errno.EADDRNOTAVAIL, errno.ENOPROTOOPT):
                     continue
                 if exc.errno == errno.EADDRINUSE:
-                    hint = f"端口已被占用。运行 ss -lntp 'sport = :{port}' 查看监听进程，已有反代请选择 5 → 2。"
+                    hint = f"端口已被占用。运行 ss -lntp 'sport = :{port}' 查看监听进程，已有反代请选择 4 → 2。"
                 elif exc.errno in (errno.EACCES, errno.EPERM):
                     hint = "系统拒绝绑定，请检查服务权限和安全策略。"
                 else:

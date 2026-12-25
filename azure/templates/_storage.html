@@ -1,4 +1,7 @@
 <div class="preference-grid mb-4">
+    <div class="preference-tile"><span data-en="Panel version">面板版本</span><strong class="d-block">{{ storage.version }}</strong></div>
+    <div class="preference-tile"><span data-en="Process uptime (minutes)">进程运行时间（分钟）</span><strong class="d-block">{{ storage.uptime }}</strong></div>
+    <div class="preference-tile"><span data-en="Cached data">缓存数据量</span><strong class="d-block">{{ storage.cache_size }}</strong></div>
     {% for label, value in [('数据库主文件', storage.size), ('订阅账号', storage.accounts), ('缓存记录', storage.rows), ('备份格式', 'RAR')] %}
     <div class="preference-tile">
         <span class="small text-body-secondary">{{ label }}</span>
@@ -23,18 +26,19 @@
 <div class="alert alert-warning small">备份含可访问 Azure 的授权信息。请另设备份密码并妥善保管。只导入自己生成的文件，密码丢失无法恢复。</div>
 <details class="border-top py-3" {% if storage.accounts %}open{% endif %}>
 <summary class="fw-semibold mb-3">备份</summary>
+<ol class="small ps-3 lh-lg">
+    <li data-en="Choose a separate backup password and enter it twice. You will need it to restore the file.">单独设置备份密码，输入两次。恢复时需要这个密码，请与文件分开保管。</li>
+    {% if auth_mode == 'passkey' %}
+    <li data-en="Click Download encrypted backup, then confirm with your device passkey.">点击「下载加密备份」，按设备提示使用 Passkey 确认身份。</li>
+    {% else %}
+    <li data-en="Enter the current administrator password and your authenticator code if enabled. Click Download encrypted backup.">填写当前管理员密码，已开启验证器的还要填写动态码，然后点击「下载加密备份」。</li>
+    {% endif %}
+    <li data-en="Check that the RAR download finished before removing your old installation. Keep the file encrypted.">检查浏览器下载记录，确认 RAR 文件已保存。换服务器时，先完成恢复再卸载原面板。</li>
+</ol>
 <form id="backup-form" method="post" action="{{ url_for('manage_backup') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="row g-3">
-        <input type="hidden" name="grant_token" value="" disabled>
-        {% if auth_mode == 'passkey' %}
-        <div class="col-12">
-            <button type="button" class="btn btn-outline-primary btn-sm" data-passkey-grant-btn data-grant-action="export_backup" data-grant-resource="backup:create">
-                <i class="bi bi-fingerprint" aria-hidden="true"></i> 使用 Passkey 验证备份
-            </button>
-            <span class="small text-body-secondary ms-2" data-passkey-grant-status role="status"></span>
-        </div>
-        {% else %}
+        {% if auth_mode != 'passkey' %}
         <div class="col-md-6">
             <label class="form-label" for="storage-auth">当前管理员密码</label>
             <input class="form-control" id="storage-auth" type="password" name="current_password" autocomplete="current-password" required>
@@ -55,7 +59,8 @@
         {% endfor %}
         </div>
         <p class="form-text">{{ password_rule }}</p>
-        <button class="btn btn-primary" name="action" value="create"><i class="bi bi-download"></i> 下载加密备份（RAR）</button>
+        <p class="grant-error small text-danger" role="alert"></p>
+        <button class="btn btn-primary" type="submit" name="action" value="create"><i class="bi bi-download"></i> 下载加密备份（RAR）</button>
         <p class="form-text">备份只下载到你的设备，服务器不保留副本。</p>
     </div>
     {% if storage.backups %}
@@ -79,6 +84,11 @@
 </details>
 <details class="border-top py-3" {% if not storage.accounts %}open{% endif %}>
     <summary class="fw-semibold">恢复</summary>
+    <ol class="small ps-3 mt-3 lh-lg">
+        <li data-en="Install the new panel, finish first sign-in and leave it empty.">在新服务器安装面板并完成首次登录，先不要添加订阅。</li>
+        <li data-en="Select the original RAR without extracting it. Enter the backup password and preview the subscriptions and plans.">选择原始 RAR 文件，无需解压。输入导出时的备份密码，点击「预览备份」，核对订阅和成本规划数量。</li>
+        <li data-en="Verify with the new panel's administrator account and confirm within five minutes. Then sync your instances.">使用新面板的管理员身份验证，在 5 分钟内确认恢复。恢复后到「实例管理」同步实例。</li>
+    </ol>
     {% if storage.accounts %}
     <p class="small text-body-secondary mt-2">当前已有订阅、成本规划或任务记录。为防止覆盖，只能在空面板恢复。</p>
     {% else %}
@@ -98,14 +108,8 @@
                 <span>将导入的订阅数</span> <strong id="move-accounts"></strong> · <span>成本规划数</span> <strong id="move-plans"></strong>
                 <div class="mt-1">恢复不会更改当前用户名或登录密码。</div>
             </div>
-            <input type="hidden" name="grant_token" value="" disabled>
             {% if auth_mode == 'passkey' %}
-            <div class="mb-2">
-                <button type="button" class="btn btn-outline-primary btn-sm" data-passkey-grant-btn data-grant-action="restore_backup" data-grant-resource="migration">
-                    <i class="bi bi-fingerprint" aria-hidden="true"></i> 使用 Passkey 验证恢复
-                </button>
-                <span class="small text-body-secondary ms-2" data-passkey-grant-status role="status"></span>
-            </div>
+            <p class="small" data-en="Click Confirm restore, then use the passkey registered on this panel.">点击「确认恢复」后，使用当前面板绑定的 Passkey 验证。</p>
             {% else %}
             <label class="d-block mb-2"><span>当前管理员密码</span>
                 <input required class="form-control" type="password" name="current_password" autocomplete="current-password">

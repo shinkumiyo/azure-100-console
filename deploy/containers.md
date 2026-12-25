@@ -40,22 +40,22 @@ Type `az`, or use `sudo /usr/local/sbin/az100` if you already have an az command
 | --- | --- |
 | 1 | 检查容器和入口 · Check the container and entry URL |
 | 2 | 升级面板 · Update panel |
-| 3 | 查看安全入口 · Show private URL |
-| 4 | 重置管理员和验证方式 · Reset credentials and factors |
-| 5 | HTTPS 与公网访问 · HTTPS and public access |
-| 6 | 登录记录、IP 封禁和安全入口 · Sign-ins, IP locks and entry URL |
-| 7 | 重启面板 · Restart the panel |
+| 3 | 查看安全入口及管理员用户名 · Show entry URL and administrator username |
+| 4 | HTTPS 与公网访问 · HTTPS and public access |
+| 5 | 登录记录、IP 封禁和安全入口 · Sign-ins, IP locks and entry URL |
+| 6 | 重启面板 · Restart the panel |
+| 7 | 重置密码并清除验证方式 · Reset password and remove sign-in factors |
 | 8 | 完整卸载 · Remove the deployment |
 
 ### HTTPS
 
-域名解析到本机后，选 **5 → 1**。可以复用宿主机上标准或自定义路径的 Caddy。其他代理请先配置本机 HTTPS 反代到 `127.0.0.1:7777`，再选 **5 → 2** 验证。更换域名前先解绑 Passkey。
+域名解析到本机后，选 **4 → 1**。可以复用宿主机上标准或自定义路径的 Caddy。其他代理请先配置本机 HTTPS 反代到 `127.0.0.1:7777`，再选 **4 → 2** 验证。更换域名前先解绑 Passkey。
 
-Choose **5 → 1** to reuse a host Caddy with a standard or custom configuration path, or start a dedicated Caddy container. For another proxy, configure HTTPS on the host and forward to `127.0.0.1:7777` before choosing **5 → 2**. Remove passkeys before changing domains.
+Choose **4 → 1** to reuse a host Caddy with a standard or custom configuration path, or start a dedicated Caddy container. For another proxy, configure HTTPS on the host and forward to `127.0.0.1:7777` before choosing **4 → 2**. Remove passkeys before changing domains.
 
-公网 HTTP 会暴露密码和会话。启用 **5 → 3** 前，请将 7777 端口限制为自己的 IP。启用 HTTPS 后，面板将恢复本机监听。
+公网 HTTP 会暴露密码和会话。启用 **4 → 3** 前，请将 7777 端口限制为自己的 IP。启用 HTTPS 后，面板将恢复本机监听。
 
-Public HTTP exposes passwords and sessions. Restrict port 7777 to your IP before enabling **5 → 3**. HTTPS restores loopback-only access.
+Public HTTP exposes passwords and sessions. Restrict port 7777 to your IP before enabling **4 → 3**. HTTPS restores loopback-only access.
 
 ### 数据与卸载 · Data and removal
 

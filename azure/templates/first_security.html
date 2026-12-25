@@ -14,7 +14,7 @@
     {% if not passkey_ready %}
     <div class="setup-warning" role="note">
       <strong data-en="Set up HTTPS to enable these options">启用 HTTPS 后才能绑定</strong>
-      <div data-en="On your VPS, run az and choose 5 to set up a fixed HTTPS domain. You can skip this step for now.">在 VPS 运行 az，选择 5 配置固定 HTTPS 域名。现在可以先跳过这一步。</div>
+      <div data-en="On your VPS, run az and choose 4 to set up a fixed HTTPS domain. You can skip this step for now.">在 VPS 运行 az，选择 4 配置固定 HTTPS 域名。现在可以先跳过这一步。</div>
     </div>
     {% endif %}
     <form id="factor-settings" method="post" action="{{ url_for('factor') }}">

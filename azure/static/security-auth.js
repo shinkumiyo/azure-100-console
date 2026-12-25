@@ -16,6 +16,7 @@
             });
             const beginData = await beginRes.json().catch(() => ({}));
             if (!beginRes.ok || !beginData.ok) throw new Error(beginData.error || "无法发起 Passkey 验证");
+            if (beginData.grant_token) return beginData.grant_token;
             const assertion = await navigator.credentials.get({
                 publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(beginData.options.publicKey)
             });
@@ -73,10 +74,6 @@
                         high_price_threshold: String(form.elements.high_price_threshold?.value || "").trim(),
                         allow_batch_delete: Boolean(form.elements.allow_batch_delete?.checked),
                     };
-                } else if (action === "restore_backup" && resource === "migration" && form.elements.archive?.files?.[0] && window.crypto?.subtle) {
-                    const buf = await form.elements.archive.files[0].arrayBuffer();
-                    const hashBuf = await window.crypto.subtle.digest("SHA-256", buf);
-                    params = { digest: Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, "0")).join("") };
                 } else if (form.action.endsWith("/disk/delete")) {
                     params = { resource_group: rg, disk_name: form.elements.disk_name?.value || "" };
                 } else if (form.action.endsWith("/ip/delete")) {
@@ -209,10 +206,19 @@
         const mode = document.body.dataset.factor;
         const data = new FormData(form);
         const value = name => String(data.get(name) || "").trim();
+        if (mode === "passkey" && form.id === "telegram-form" && button) {
+            return {mode, action:"change_security", resource:"telegram", params:{
+                command:button.value, chat:button.value === "bind" ? value("chat") : "",
+                options:data.getAll("options").sort()
+            }};
+        }
         if (mode === "passkey" && form.id === "settings-account-form") {
             return {mode, action: "change_security", resource: "account",
                     params: {username: value("username"), password_changed:
                         Boolean(data.get("new_password") || data.get("password_confirmation"))}};
+        }
+        if (mode === "passkey" && form.id === "backup-form" && button?.value === "create") {
+            return {mode, action: "export_backup", resource: "backup:create", params: {}};
         }
         if (mode === "passkey" && form.id === "backup-form" && ["download", "delete"].includes(button?.value)) {
             return {mode, action: "change_security", resource: "backup:" + button.value, params: {file: value("file")}};
@@ -233,10 +239,29 @@
     }
     document.addEventListener("submit", async event => {
         const form = event.target;
-        if (!["settings-account-form", "backup-form", "confirm-action-form", "nsg-rules-form", "ipv6-dualstack-form"].includes(form.id)) return;
+        if (!["settings-account-form", "telegram-form", "backup-form", "confirm-action-form", "nsg-rules-form", "ipv6-dualstack-form"].includes(form.id)) return;
         if (form.dataset.approved) return;
         if (pending.has(form)) { event.preventDefault(); return; }
-        const button = event.submitter;
+        const button = event.submitter || (form.id === "backup-form" ? form.querySelector('[value="create"]') : null);
+        const creating = form.id === "backup-form" && button?.value === "create";
+        const backup = creating ? form.elements.backup_password.value : "";
+        if (creating) {
+            const value = backup.normalize("NFKC");
+            const kinds = [/\p{Lu}/u, /\p{Ll}/u, /\p{Nd}/u, /[\p{P}\p{S}]/u].filter(re => re.test(value));
+            let error = "";
+            if ([...backup].length < 12 || [...value].length < 12 || [...backup].length > 256)
+                error = label("备份密码需要 12–256 个字符。", "Use 12–256 characters for the backup password.");
+            else if (new Set(value).size < 6)
+                error = label("备份密码至少需要 6 个不同字符。", "Use at least six distinct characters.");
+            else if (kinds.length < 3)
+                error = label("大写字母、小写字母、数字和符号中至少使用三类。", "Use three of uppercase, lowercase, digits and symbols.");
+            else if ((value + value).slice(1, -1).includes(value))
+                error = label("请勿重复相同的密码片段。", "Avoid repeating the same pattern.");
+            else if (backup !== form.elements.backup_confirm.value)
+                error = label("两次输入的备份密码不一致。", "Backup passwords do not match.");
+            form.querySelector(".grant-error").textContent = error;
+            if (error) { event.preventDefault(); return; }
+        }
         const spec = submission(form, button);
         if (!spec) return;
         event.preventDefault();
@@ -245,10 +270,13 @@
         message.className = "grant-error small text-danger mt-2";
         message.setAttribute("role", "alert");
         message.textContent = "";
-        (form.querySelector(".modal-body") || form).appendChild(message);
+        if (!message.isConnected) (form.querySelector(".modal-body") || form).appendChild(message);
+        if (creating) message.textContent = label("请在设备上确认 Passkey…", "Confirm with your passkey…");
         try {
             const token = spec.mode === "passkey" ? await requestGrant(spec) : await promptAuth(spec);
-            if (JSON.stringify(spec) !== JSON.stringify(submission(form, button))) {
+            message.textContent = "";
+            if ((creating && (backup !== form.elements.backup_password.value || backup !== form.elements.backup_confirm.value)) ||
+                JSON.stringify(spec) !== JSON.stringify(submission(form, button))) {
                 throw new Error(label("操作内容已变更，请重新确认。", "Details changed. Please verify again."));
             }
             const grant = document.createElement("input");
@@ -267,7 +295,8 @@
                 grant.remove();
             }
         } catch (error) {
-            if (error.name !== "AbortError") message.textContent = error.message;
+            message.textContent = ["AbortError", "NotAllowedError"].includes(error.name)
+                ? label("验证已取消或超时，请重试。", "Verification cancelled or timed out. Try again.") : error.message;
         } finally {
             pending.delete(form);
         }

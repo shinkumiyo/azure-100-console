@@ -761,7 +761,8 @@ def change_ip(subscription_id, credential, resource_group_name, vm_name):
             raise RuntimeError(f"未确认新 IPv4 绑定，保留旧地址。请核查 {replacement_ip_name}。")
         network_client.public_ip_addresses.begin_delete(
             public_ip_resource_group, public_ip_name).result()
-        return f"公网 IPv4 已更换为 {getattr(replacement_ip, 'ip_address', None) or replacement_ip_name}"
+        return (f"公网 IPv4 已更换为 {getattr(replacement_ip, 'ip_address', None) or replacement_ip_name}"
+                f"（原 {getattr(public_ip, 'ip_address', None) or public_ip_name}）")
     except Exception:
         # Only compensate after a fresh read proves the old binding survived.
         cleaned = False

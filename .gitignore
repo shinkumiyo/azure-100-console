@@ -41,3 +41,4 @@ data/
 *.p8
 *.kdbx
 /azure/static/monzo_coin.*
+!/azure/static/monzo_coin.m4a

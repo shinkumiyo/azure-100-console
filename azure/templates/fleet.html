@@ -84,7 +84,7 @@
          {% endif %}>
         <span>{{ job.created_at|local_datetime }}</span><strong>{{ job.account }}</strong>
         <span>{{ job.action }} · {{ job.target }}</span><span class="op-status-text">{{ job.status }}</span>
-        {% if job.action == '更换 IP' and job.status == '成功' %}<span>{{ job.detail }}</span>{% endif %}
+        {% if job.action == '更换 IP' and job.status == '成功' %}<span class="ip-result">{{ job.detail }}</span>{% endif %}
     </div>
     {% endfor %}
     <a href="{{ url_for('operation_logs') }}" class="small">查看任务进度与结果</a>
@@ -95,11 +95,15 @@
 {% set plan = plans.get(credential.id, {}) %}
 {% set pcurr = plan.get('currency', 'USD') %}
 {% set psym = plan.get('currency_symbol', '$') %}
-<article class="fleet-account-card" id="fleet-sub-{{ credential.id }}" data-account="{{ credential.id }}" data-account-name="{{ credential.account|lower }}" data-currency="{{ pcurr }}">
+<article class="fleet-account-card" id="fleet-sub-{{ credential.id }}" data-account="{{ credential.id }}" data-subscription="{{ credential.subscription_id }}" data-account-name="{{ credential.account|lower }}" data-currency="{{ pcurr }}">
     <div class="fleet-account-header">
         <div>
             <div class="d-flex align-items-center gap-2 flex-wrap">
                 <h2 class="h5 mb-0 fw-bold">{{ credential.account }}</h2>
+                <span class="sub-note text-secondary small" translate="no"></span>
+                <button type="button" class="btn btn-sm btn-light border edit-note" data-en="Note">备注</button>
+                <button type="button" class="btn btn-sm btn-light border pin-card" data-en="Pin">置顶</button>
+                <button type="button" class="btn btn-sm btn-light border fold-card" data-en="Collapse">折叠</button>
                 <span class="fleet-balance-pill {{ 'is-confirmed' if plan.get('balance_confirmed') else 'is-unverified' }}"
                       title="{{ '余额已校准' if plan.get('balance_confirmed') else '尚未核实余额，当前按规划初始值估算' }}">
                     {{ '余' if plan.get('balance_confirmed') else '待核实' }} {{ psym }}{{ '%.2f'|format(plan.get('credit_balance', 100.0)) }}{% if pcurr != 'USD' %} {{ pcurr }}{% endif %}
@@ -158,6 +162,15 @@
     </div>
 
     <div class="fleet-account-body">
+        <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+            <span class="fleet-cache-info small text-secondary me-auto"></span>
+            <button class="btn btn-sm btn-light border batch-toggle" type="button" data-en="Select VMs">批量选择</button>
+            <div hidden class="batch-tools">
+                <button class="btn btn-sm btn-outline-success" type="button" data-power="start" data-en="Start selected">启动选中</button>
+                <button class="btn btn-sm btn-outline-secondary" type="button" data-power="stop" data-en="Deallocate selected">停止并释放选中</button>
+            </div>
+            <span class="small batch-status" role="status"></span>
+        </div>
         <div class="mb-2 d-none fleet-card-progress" aria-live="polite"></div>
         {% set bill = bills.get(credential.id) %}
         <div class="fleet-evidence-card {{ 'is-zero' if (bill and bill.evidence and bill.evidence.status == 'free_verified_in_bill') else ('is-paid' if (bill and bill.evidence and bill.evidence.status == 'paid_detected') else 'is-pending') }}">
@@ -235,4 +248,7 @@
 </div>
 {% endif %}
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='fleet.js', v=2) }}"></script>{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='fleet-tools.js') }}"></script>
+<script src="{{ url_for('static', filename='fleet.js', v=3) }}"></script>
+{% endblock %}

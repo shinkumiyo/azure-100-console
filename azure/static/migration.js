@@ -30,6 +30,22 @@
         form.querySelectorAll("button,input").forEach(el => el.disabled = true);
         message.textContent = "正在验证备份…";
         try {
+            if (restoring && document.body.dataset.factor === "passkey") {
+                message.textContent = document.documentElement.lang === "en"
+                    ? "Confirm the restore with your passkey…" : "请在设备上确认 Passkey 以恢复备份…";
+                try {
+                    const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+                    const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+                    const token = await window.AzureSecurity.requestGrant({
+                        action: "restore_backup", resource: "migration", params: {digest}, mode: "passkey"
+                    });
+                    data.set("grant_token", token);
+                } catch (error) {
+                    message.textContent = document.documentElement.lang === "en"
+                        ? "Passkey verification was not completed. Try again." : "未完成 Passkey 验证，请再次点击确认恢复。";
+                    return;
+                }
+            }
             const response = await fetch(form.action, {method:"POST", body:data,
                 headers:{"X-CSRFToken":csrf, Accept:"application/json"}});
             const result = await response.json().catch(() => ({}));

@@ -80,7 +80,8 @@ def rotate(panel, key_path, db_path, new_key):
     try:
         db.session.execute(text("BEGIN IMMEDIATE"))
         for model, field in ((panel.Credential, "client_secret"), (panel.User, "default_vm_script"),
-                             (panel.OperationLog, "_detail"), (panel.SecurityProfile, "otp")):
+                             (panel.OperationLog, "_detail"), (panel.SecurityProfile, "otp"),
+                             (panel.TelegramSettings, "destination")):
             column = getattr(model, field)
             for row in model.query.filter(column.isnot(None), column != "").yield_per(100):
                 setattr(row, field, new.encrypt(old.decrypt(getattr(row, field))))

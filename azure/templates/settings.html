@@ -180,7 +180,7 @@
                 <p class="small text-body-secondary mt-2">请通过已配置的 HTTPS 域名管理验证器和 Passkey。</p>
                 {% else %}
             <form id="factor-settings">
-                <p class="small text-body-secondary" data-en="Passkeys disable password sign-in. Recover on the VPS with az → 4. Authenticator sign-in requires a password and a six-digit code.">绑定 Passkey 后仅可用它登录。设备丢失请在 VPS 用 az → 4 重置。验证器 2FA 登录需要密码和六位动态码。</p>
+                <p class="small text-body-secondary" data-en="Passkeys disable password sign-in. Recover on the VPS with az → 7. Authenticator sign-in requires a password and a six-digit code.">绑定 Passkey 后仅可用它登录。设备丢失请在 VPS 用 az → 7 重置。验证器 2FA 登录需要密码和六位动态码。</p>
                 <div class="d-flex flex-wrap gap-2">
                     {% if auth_mode != 'passkey' %}
                     <input type="password" class="form-control w-auto" id="factor-password" autocomplete="current-password" placeholder="当前管理员密码" required>
@@ -209,6 +209,20 @@
         <div class="tab-pane fade {% if active_tab == 'security' %}show active{% endif %}" id="settings-security-pane"
              role="tabpanel" aria-labelledby="settings-security-tab" tabindex="0">
             <h2 class="h6 fw-bold mb-3" data-en="Security Status">安全状态</h2>
+            <div class="glass-subpanel p-3 mb-3">
+                <h3 class="h6" data-en="Local security checks">本机风险检查</h3>
+                <div class="d-flex gap-3 flex-wrap small">
+                    <span><span data-en="Failed verifications in 24h">24 小时验证失败</span> · {{ storage.recent_failures }}</span>
+                    <a href="{{ url_for('operation_logs') }}"><span data-en="Interrupted tasks">中断任务</span> · {{ storage.interrupted }}</a>
+                    <span data-en="{{ 'Executor client configured' if storage.isolated else 'Cloud operations run in the web process' }}">{{ '已配置独立执行客户端' if storage.isolated else '云操作在面板进程内执行' }}</span>
+                </div>
+                {% if not config.ENTRY_REQUIRED %}<p class="text-danger mb-0" data-en="No private entry configured.">未配置安全入口。</p>{% endif %}
+                {% if not request.is_secure %}<p class="text-danger mb-0" data-en="Use HTTPS before connecting Azure.">接入 Azure 前请启用 HTTPS。</p>{% endif %}
+                {% if storage.recent_failures >= 5 %}<p class="text-warning-emphasis mb-0" data-en="Review the sign-in log and revoke unknown sessions.">验证失败较多，请查看登录日志并注销陌生设备。</p>{% endif %}
+            </div>
+            {% if auth_mode == 'passkey' and security_policy.mode == 'standard' %}
+            <p class="small" data-en="After you verify one small VM deployment, you can repeat the same configuration in this subscription for 10 minutes. Strict mode requires verification each time.">单台 B1s、B2ats_v2 或 B2pts_v2（磁盘不超过 64 GB）开机验证后，同一订阅、同一配置在 10 分钟内可更名再开。切换到严格模式可每次验证。</p>
+            {% endif %}
             <div class="preference-grid mb-4">
                 <div class="preference-tile">
                     <span class="small text-body-secondary">HTTPS</span>
@@ -267,7 +281,7 @@
                     <div class="col-12">
                         <label class="form-label" for="pol-wl" data-en="Admin IP whitelist (optional)">管理员 IP 白名单（可选，每行一个 IP 或 CIDR）</label>
                         <textarea class="form-control form-control-sm font-monospace" id="pol-wl" name="ip_whitelist" rows="2" placeholder="留空表示不限制">{{ security_policy.ip_whitelist }}</textarea>
-                        <div class="form-text" data-en="Locked out? Run az on the VPS, then select 6 → 8 to clear the allowlist.">无法访问时，在 VPS 运行 az，选择 6 → 8 清空白名单。</div>
+                        <div class="form-text" data-en="Locked out? Run az on the VPS, then select 5 → 8 to clear the allowlist.">无法访问时，在 VPS 运行 az，选择 5 → 8 清空白名单。</div>
                     </div>
                     {% if auth_mode == 'passkey' %}
                     <div class="col-12">
@@ -340,10 +354,13 @@
                         {% for ev in security_events %}
                             <tr>
                                 <td class="small text-body-secondary text-nowrap">{{ ev.created_at|local_datetime }}</td>
-                                <td><span class="badge {{ 'text-bg-danger' if ev.severity == 'high' else ('text-bg-warning text-dark' if ev.severity == 'warning' else 'text-bg-light border text-dark') }}">{{ ev.category }}</span></td>
-                                <td class="font-monospace small">{{ ev.action }}</td>
+                                {% set category = audit_label(ev.category) %}
+                                {% set action = audit_label(ev.action) %}
+                                {% set detail = audit_label(ev.detail) %}
+                                <td><span title="{{ ev.category }}" data-en="{{ category[1] }}" class="badge {{ 'text-bg-danger' if ev.severity == 'high' else ('text-bg-warning text-dark' if ev.severity == 'warning' else 'text-bg-light border text-dark') }}">{{ category[0] }}</span></td>
+                                <td class="small" title="{{ ev.action }}" data-en="{{ action[1] }}">{{ action[0] }}</td>
                                 <td class="font-monospace small text-nowrap">{{ ev.ip_address }}</td>
-                                <td class="small">{{ ev.detail }}</td>
+                                <td class="small" data-en="{{ detail[1] }}">{{ detail[0] }}</td>
                             </tr>
                         {% else %}
                             <tr><td colspan="5" class="text-body-secondary small">暂无安全事件</td></tr>

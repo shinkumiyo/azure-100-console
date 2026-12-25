@@ -220,14 +220,14 @@ document.addEventListener("DOMContentLoaded", function () {
             disabled: { badge: "未启用抵扣", cls: "is-muted", text: "当前按全部付费试算。" },
             expired: { badge: "已过截止日", cls: "is-warn", text: "已超过填报的免费截止日 (" + a.free_until_effective + ")，预测已停用抵扣。" },
             confirmed_date: {
-                badge: ev.bill_confirmed_zero ? "已确认 · 账单印证生效中" : "已确认截止日",
+                badge: ev.bill_confirmed_zero ? "手动确认日期 · 近期账单零费用" : "已手动确认截止日",
                 cls: "is-ok",
                 text: "免费截止日已设为 " + a.free_until_effective + (ev.bill_confirmed_zero ? ("，近期真实账单算力与磁盘均为 " + symFor() + "0。") : "。")
             },
             bill_backed: {
-                badge: "账单已印证免扣 · 待确认截止日",
+                badge: "近期账单零费用 · 待确认截止日",
                 cls: "is-warn",
-                text: "近期真实账单计算与磁盘均未扣费；因微软接口不返回免费到期日，请在右侧核对并确认日期。"
+                text: "近期账单未显示算力和磁盘费用。零费用无法证明免费资格或截止日，请到 Azure 核对。"
             },
             unverified: {
                 badge: "免费资格待核实",
@@ -240,9 +240,13 @@ document.addEventListener("DOMContentLoaded", function () {
         badgeEl.textContent = stateCfg.badge;
         headlineEl.textContent = stateCfg.text;
 
-        if (ev.can_suggest_reset_date && a.reset_date) {
+        const suggest = Boolean(ev.can_suggest_reset_date && a.reset_date);
+        document.getElementById("free-expiry-prompt").classList.toggle("d-none", !suggest);
+        document.getElementById("free-confirm-message").textContent = "";
+        if (suggest) {
             confirmBtn.dataset.resetDate = a.reset_date;
-            confirmBtn.textContent = "按赠金到期日 (" + a.reset_date + ") 设为免费截止日";
+            confirmBtn.textContent = document.documentElement.lang === "en"
+                ? "Confirm end date · " + a.reset_date : "确认免费截止日 · " + a.reset_date;
             confirmBtn.classList.remove("d-none");
         } else {
             confirmBtn.classList.add("d-none");
@@ -318,8 +322,58 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     }
 
+    function renderCurrentMonth(a, bill) {
+        const en = document.documentElement.lang === "en";
+        const now = new Date(), month = now.toISOString().slice(0,7);
+        const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth()+1,1);
+        const expiry = a.free_until_effective ? Date.parse(a.free_until_effective + "T00:00:00Z")+86400000 : end;
+        const availableHours = Math.max(0,(Math.min(end,expiry)-now)/3600000);
+        const box = document.getElementById("remaining-hours");
+        box.replaceChildren();
+        const bySku = new Map();
+        for (const vm of a.vm_breakdown || []) {
+            if (!vm.simulated && vm.is_free_sku && vm.compute_billable)
+                bySku.set(vm.sku,(bySku.get(vm.sku)||0)+1);
+        }
+        if (!bySku.size) box.textContent = en ? "No eligible running sizes in this snapshot." : "当前快照没有参与抵扣的运行机型。";
+        for (const [sku,count] of bySku) {
+            const key = ["az100.usage",subscription(),month,sku].join(".");
+            const row = document.createElement("label");
+            row.className = "d-flex flex-wrap align-items-center gap-2 mb-2";
+            const input = document.createElement("input"), note = document.createElement("span");
+            input.type = "number"; input.min = "0"; input.max = "1000000"; input.step = "any";
+            input.className = "form-control form-control-sm w-auto";
+            input.placeholder = en ? "Hours used" : "已用小时";
+            try { input.value = localStorage.getItem(key) || ""; } catch {}
+            function show() {
+                if (!input.value || !input.validity.valid) { note.textContent = en ? "Usage unknown" : "用量待填写"; return; }
+                const pool = Math.max(0, Number(a.hours_per_sku) - input.valueAsNumber);
+                const cover = Math.min(pool, availableHours * count);
+                const paid = Math.max(0, (end-now)/3600000 * count - cover);
+                note.textContent = en ? "Covered " + cover.toFixed(1) + " h · Billable " + paid.toFixed(1) + " h" :
+                    "预计抵扣 " + cover.toFixed(1) + " h · 预计计费 " + paid.toFixed(1) + " h";
+            }
+            input.oninput = () => { try {localStorage.setItem(key,input.value);} catch {} show(); };
+            row.append(sku + " × " + count,input,note);
+            box.append(row); show();
+        }
+        const diff = document.getElementById("bill-difference");
+        diff.hidden = true;
+        if (!a.incomplete && bill?.currency === a.currency && bill.data_through?.startsWith(month)) {
+            const day = Number(bill.data_through.slice(8,10));
+            const expected = a.daily_burn * day;
+            if (day >= 2 && Math.abs(bill.month_to_date - expected) > Math.max(1,expected*0.25)) {
+                diff.hidden = false;
+                diff.textContent = (en ? "Billed through " : "账单截至 ") + bill.data_through + " · " + money(bill.month_to_date)
+                    + (en ? " vs. current setup projected for that period " : " · 按当前配置回算同期 ") + money(expected)
+                    + (en ? ". Check for recent changes, data transfer, idle resources or billing delays." : "。请检查期间配置变化、流量、闲置资源或出账延迟。");
+            }
+        }
+    }
+
     function renderAnalysis(accountObj) {
         const a = accountObj.analysis;
+        renderCurrentMonth(a, accountObj.cost_actual);
         fillForm(accountObj.plan);
         renderBudget(a, accountObj.plan, accountObj.cost_actual);
         renderFreeEvidence(a);
@@ -749,6 +803,12 @@ document.addEventListener("DOMContentLoaded", function () {
     });
 
     const confirmFreeResetBtn = document.getElementById("confirm-free-reset-btn");
+    document.getElementById("edit-free-expiry")?.addEventListener("click", () => {
+        document.getElementById("finance-settings").open = true;
+        const input = document.getElementById("p-free-until");
+        input.focus();
+        input.scrollIntoView({block: "center"});
+    });
     if (confirmFreeResetBtn) {
         confirmFreeResetBtn.addEventListener("click", async function () {
             const target = selectEl.value;
@@ -763,7 +823,9 @@ document.addEventListener("DOMContentLoaded", function () {
                 });
                 if (selectEl.value !== target) return;
                 if (res.ok) await loadPlannerData(false);
-                else status.textContent = (await readPanelJson(res)).error || "确认失败";
+                else document.getElementById("free-confirm-message").textContent = (await readPanelJson(res)).error || "确认失败";
+            } catch {
+                if (selectEl.value === target) document.getElementById("free-confirm-message").textContent = "保存失败，请稍后重试。";
             } finally {
                 confirmFreeResetBtn.disabled = false;
             }

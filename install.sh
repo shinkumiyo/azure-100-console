@@ -121,8 +121,14 @@ rollback_release() {
     systemctl stop "$unit" || true
     ln -s "$previous" "$root/.rollback-$$"
     mv -Tf "$root/.rollback-$$" "$root/current"
+    install -m 0644 "$release/rollback/$unit" "/etc/systemd/system/$unit"
+    install -m 0700 "$release/rollback/az100" /usr/local/sbin/az100
+    if [[ -f $release/rollback/az100-menu.sh ]]; then
+        install -m 0755 "$release/rollback/az100-menu.sh" /etc/profile.d/az100-menu.sh
+    fi
     systemctl daemon-reload
     systemctl start "$unit"
+    health || die '已切回原版本，服务未通过检查，请查看 journalctl -u azure-manager'
     exit 1
 }
 install_release() {
@@ -187,6 +193,11 @@ install_release() {
     if [[ $action == 2 ]]; then
         previous=$(readlink -f "$root/current")
         [[ $previous == "$root/releases/"* && -d $previous ]] || die '旧版本目录异常，已取消升级'
+        install -d -m 0700 "$release/rollback"
+        cp "/etc/systemd/system/$unit" /usr/local/sbin/az100 "$release/rollback/"
+        if [[ -f /etc/profile.d/az100-menu.sh ]]; then
+            cp /etc/profile.d/az100-menu.sh "$release/rollback/"
+        fi
         systemctl stop "$unit"
         trap rollback_release ERR
     elif [[ $action == 1 ]]; then
@@ -216,7 +227,7 @@ install_release() {
     systemctl enable --now "$unit"
     if ! health; then
         if [[ $action == 2 ]]; then rollback_release; fi
-        die '启动失败，请运行 journalctl -u azure-manager 查看日志。修复后用 /usr/local/sbin/az100 4 重置临时密码。'
+        die '启动失败，请运行 journalctl -u azure-manager 查看日志。修复后用 /usr/local/sbin/az100 7 重置临时密码。'
     fi
     trap - ERR
     if [[ $action == 2 ]]; then
@@ -228,7 +239,7 @@ install_release() {
             :
         elif [[ $? == 130 ]]; then
             unset first_login
-            echo '已取消引导，面板已安装。未显示临时密码。运行 /usr/local/sbin/az100 4 重置，再选 5 配置访问。' >&2
+            echo '已取消引导，面板已安装。未显示临时密码。运行 /usr/local/sbin/az100 7 重置，再选 4 配置访问。' >&2
             exit 130
         else
             echo '面板已安装，HTTPS 配置未完成。' >&2
@@ -295,19 +306,23 @@ case "$1" in
              echo '服务响应正常'
              systemctl --no-pager show "$unit" -p ActiveEnterTimestamp -p MemoryCurrent -p MainPID
          else install_release "$@"; fi ;;
-    3) show_link local ;;
-    4) require_install
+    3) show_link local; cli login-info ;;
+    login-info) cli login-info --offer ;;
+    7) require_install
        read -rp '重置管理员密码并清除登录限制、验证方式和会话？[y/N] ' confirm || confirm=
        [[ $confirm == [yY] ]] || { echo '已取消重置。'; exit 0; }
        systemctl stop "$unit"
        trap 'systemctl start "$unit"' EXIT
-       cli bootstrap-admin --recover
+       new_login=$(cli bootstrap-admin --recover)
        systemctl start "$unit"
        trap - EXIT
        health || die '密码已重置，但面板尚未就绪。请用菜单 1 检查服务状态。'
-       echo '面板已就绪，请使用临时密码登录。' ;;
-    5) configure_https ;;
-    6) require_install
+       echo '管理员密码已重置 · 请保存本次登录信息'
+       show_link || echo '请用菜单 3 查看入口'
+       printf '%s\n' "$new_login"
+       unset new_login ;;
+    4) configure_https ;;
+    5) require_install
        if [[ -n ${2:-} ]]; then cli unlock-ip -- "$2"
        else "$root/.venv/bin/python" -I -c 'import runpy; runpy.run_path("/opt/azure-manager/current/console.py")["security"]()'; fi ;;
     security) require_install
@@ -326,7 +341,7 @@ case "$1" in
        install -m 644 "$root/current/azure-executor.service" /etc/systemd/system/azure-executor.service
        systemctl daemon-reload
        echo '已准备隔离执行服务 azure-executor.service（低权限用户 azure-exec）。请按 docs/executor-isolation.md 配置分库与 socket 后启用。' ;;
-    7) require_install
+    6) require_install
        read -rp '请确认没有正在执行的任务。重启面板？[y/N] ' answer
        [[ $answer == [yY] ]] || exit 0
        systemctl restart "$unit"
