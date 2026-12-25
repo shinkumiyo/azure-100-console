@@ -9,6 +9,8 @@ import stat
 import subprocess
 import tempfile
 
+ROUTE_ID = "azure-100-console-https"
+
 
 def trusted_file(path):
     if not path.is_absolute() or path.resolve() != path or not path.is_file():
@@ -57,13 +59,15 @@ def panel_route(config, host):
     return matches[0]
 
 
-def overlay(live, before, after, old_host, host):
+def overlay(live, before, after, old_host, host, tagged=False):
     """Modify only our exact host on the existing TLS listener. Preserve route order."""
     result = deepcopy(live)
     name, routes = https_server(result)
     pos = 0
     if old_host and claims_host(result, old_host):
         old = panel_route(before, old_host)
+        if dict(old, **{"@id": ROUTE_ID}) in routes:
+            old = dict(old, **{"@id": ROUTE_ID})
         if routes.count(old) != 1:
             raise RuntimeError("运行中的面板站点已被其他工具更改，未覆盖。")
         pos = routes.index(old)
@@ -71,7 +75,12 @@ def overlay(live, before, after, old_host, host):
     if host:
         if claims_host(result, host):
             raise RuntimeError("运行中的站点或通配符已使用此域名，请更换域名。")
-        routes.insert(pos, panel_route(after, host))
+        new = panel_route(after, host)
+        if tagged:
+            if any(r.get("@id") == ROUTE_ID for r in routes):
+                raise RuntimeError("已有同名面板路由，未修改。")
+            new = {**new, "@id": ROUTE_ID}
+        routes.insert(pos, new)
     return name, result
 
 
@@ -109,7 +118,7 @@ class SharedCaddy:
             raise RuntimeError("现有 Caddy 无法解析站点配置，已保留原文件。请检查域名冲突和导入文件。")
         return json.loads(result.stdout)
 
-    def request(self, data=None, path=None, etag=None):
+    def request(self, data=None, path=None, etag=None, method=None):
         # Never send a site's configuration to another Caddy instance or a remote address.
         addr, port = self.socket
         listeners = subprocess.run(["ss", "-Hlntp", f"sport = :{port}"], text=True,
@@ -120,20 +129,19 @@ class SharedCaddy:
         conn = http.client.HTTPConnection(addr, port, timeout=45)
         try:
             headers = {"Host": self.admin_host, "Content-Type": "application/json"}
-            if data is None:
+            if data is None and not method:
                 conn.request("GET", path or "/config/", headers=headers)
             else:
-                if path:
-                    if not etag:
-                        raise RuntimeError("Caddy 不支持并发校验，未覆盖现有路由。请选 2 手动接入。")
+                if etag:
                     headers["If-Match"] = etag
-                conn.request("PATCH" if path else "POST", path or "/load", json.dumps(data).encode(), headers)
+                body = json.dumps(data).encode() if data is not None else None
+                conn.request(method or ("PATCH" if path else "POST"), path or "/load", body, headers)
             response = conn.getresponse()
             if response.status == 412:
                 raise RuntimeError("其他工具刚刚更新了 Caddy，未覆盖新配置。请稍后重试。")
             if not 200 <= response.status < 300:
                 raise RuntimeError("现有 Caddy 拒绝读取或重载配置，请检查管理接口和站点配置。")
-            if data is None:
+            if data is None and not method:
                 self.etag = response.getheader("ETag")
                 return json.loads(response.read())
         except http.client.HTTPException as exc:
@@ -157,7 +165,7 @@ class SharedCaddy:
         live = self.request()
         self.route_path = None
         if live != self.previous:
-            name, target = overlay(live, self.previous, self.next, old_host, host)
+            name, target = overlay(live, self.previous, self.next, old_host, host, tagged=not self.etag)
             self.route_path = f"/config/apps/http/servers/{name}/routes"
             self.previous, self.next = live, target
             print("检测到独立运行的站点配置，仅更新面板域名对应的路由。")
@@ -175,7 +183,18 @@ class SharedCaddy:
                 return
             if current != source or routes != expected:
                 raise RuntimeError("其他工具更新了运行配置，未覆盖已有站点。")
-            self.request(updated, path=self.route_path, etag=self.etag)
+            if self.etag:
+                self.request(updated, path=self.route_path, etag=self.etag)
+            else:
+                # Older Caddy has no ETag. Never replace the route list or delete by position.
+                old = next((r for r in expected if r.get("@id") == ROUTE_ID), None)
+                new = next((r for r in updated if r.get("@id") == ROUTE_ID), None)
+                if old and [r for r in expected if r != old] == [r for r in updated if r != new]:
+                    self.request(new, path="/id/" + ROUTE_ID, method="PATCH" if new else "DELETE")
+                elif new and not old and updated == [new] + expected:
+                    self.request(new, path=self.route_path + "/0", method="PUT")
+                else:
+                    raise RuntimeError("此版本的 Caddy 无法安全定位旧路由，已保留原配置。")
             return
         if current != source:
             raise RuntimeError("其他工具更新了运行配置，已停止重载，请核对 Caddy 站点。")
