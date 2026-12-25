@@ -181,8 +181,11 @@ def access_menu(first, path, apply):
             if not interactive:
                 raise
             print("配置未完成。", exc)
-            print("请检查代理和证书。选 0 返回主菜单，再选 3 核对当前入口。")
-        if not interactive:
+            if isinstance(exc, ValueError):
+                continue
+            print("已返回主菜单。选 3 查看当前入口，选 5 重新配置。")
+            return
+        else:
             return
 
 
@@ -240,11 +243,20 @@ def site(mode, host, template, root):
             raise ValueError("站点模板异常")
         block = "\n" + START + site_text + END
     after = (base + block).encode()
-    if after == before:
+    if after == before and not shared:
         yield "2" if attach else mode
         return
     if shared:
-        shared.prepare(before, after, host if attach else "")
+        old_host = old[len("\n" + START):].partition(" {")[0] if old else ""
+        shared.prepare(before, after, host if attach else "", old_host)
+        if after == before:
+            shared.reload()
+            try:
+                yield "2" if attach else mode
+            except BaseException:
+                shared.reload(rollback=True)
+                raise
+            return
     else:
         user = output("systemctl", "show", "caddy.service", "-p", "User", "--value")
         cmd = ["caddy", "validate", "--config", "-", "--adapter", "caddyfile"]

@@ -23,7 +23,9 @@ def exercise(menu, binary, uninstall=False):
         cfg.write_bytes(original)
         sites = cfg.parent / "sites"
         sites.mkdir()
-        (sites / "existing.caddy").write_text("http://127.0.0.1:80 {\n respond existing\n}\n")
+        imported = sites / "existing.caddy"
+        imported.write_text("http://127.0.0.1:80 {\n respond existing\n}\n"
+                            "existing.custom.test {\n respond live-site\n}\n")
         ca = root / "data/caddy/pki/authorities/local/root.crt"
         env = dict(os.environ, XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"))
         proc = subprocess.Popen([exe, "run", "--config", cfg, "--adapter", "caddyfile"],
@@ -38,6 +40,12 @@ def exercise(menu, binary, uninstall=False):
             else:
                 raise RuntimeError("Existing site did not respond")
             with patch.dict(os.environ, CURL_CA_BUNDLE=str(ca)):
+                def check_existing():
+                    assert capture("curl", "--noproxy", "*", "--resolve", "existing.custom.test:443:127.0.0.1",
+                                   "-fsS", "https://existing.custom.test/") == "live-site"
+                # The owner staged a file edit. It must not become live when attaching our domain.
+                pending = imported.read_text().replace("live-site", "unpublished")
+                imported.write_text(pending)
                 try:
                     output = capture(menu, "5", answer="1\npanel.custom.test\n")
                 except subprocess.CalledProcessError as exc:
@@ -46,6 +54,8 @@ def exercise(menu, binary, uninstall=False):
                             print(line[:150])
                     raise
                 assert "复用现有 Caddy" in output
+                assert "仅更新面板域名" in output
+                check_existing()
                 assert cfg.read_bytes().startswith(original)
                 assert cfg.read_bytes().count(b"panel.custom.test {") == 1
                 assert capture("curl", "-fsS", "http://127.0.0.1/") == "existing"
@@ -54,8 +64,11 @@ def exercise(menu, binary, uninstall=False):
                 else:
                     capture(menu, "5", answer="3\nY\n")
             assert proc.poll() is None and cfg.read_bytes() == original
+            assert imported.read_text() == pending
+            with patch.dict(os.environ, CURL_CA_BUNDLE=str(ca)):
+                check_existing()
             assert capture("curl", "-fsS", "http://127.0.0.1/") == "existing"
-            print("PASS custom Caddy binary and Caddyfile, imported site, live HTTPS, exact restoration")
+            print("PASS custom Caddy, live HTTPS preserved with differing imported file, exact restoration")
         finally:
             proc.terminate()
             proc.wait(timeout=15)

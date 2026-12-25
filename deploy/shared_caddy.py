@@ -1,5 +1,6 @@
 """Gracefully reload a host Caddy started outside the standard system service."""
 import http.client
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -36,6 +37,44 @@ def claims_host(obj, host):
     return any(claims_host(v, host) for v in obj.values())
 
 
+def https_server(config):
+    servers = config.get("apps", {}).get("http", {}).get("servers", {})
+    matches = [(name, server) for name, server in servers.items()
+               if any(addr in (":443", "0.0.0.0:443", "[::]:443") for addr in server.get("listen", []))]
+    if len(matches) != 1 or not re.fullmatch(r"[a-zA-Z0-9_-]+", matches[0][0]):
+        raise RuntimeError("无法唯一确定 Caddy 的 HTTPS 站点，已保留现有配置。请选 2 手动接入。")
+    name, server = matches[0]
+    if not isinstance(server.get("routes"), list):
+        raise RuntimeError("现有 HTTPS 服务未配置站点，已停止接入。")
+    return name, server["routes"]
+
+
+def panel_route(config, host):
+    _, routes = https_server(config)
+    matches = [r for r in routes if r.get("match") == [{"host": [host]}]]
+    if len(matches) != 1 or not matches[0].get("terminal"):
+        raise RuntimeError("无法单独识别面板站点，请检查域名是否被合并到其他站点。")
+    return matches[0]
+
+
+def overlay(live, before, after, old_host, host):
+    """Modify only our exact host on the existing TLS listener. Preserve route order."""
+    result = deepcopy(live)
+    name, routes = https_server(result)
+    pos = 0
+    if old_host and claims_host(result, old_host):
+        old = panel_route(before, old_host)
+        if routes.count(old) != 1:
+            raise RuntimeError("运行中的面板站点已被其他工具更改，未覆盖。")
+        pos = routes.index(old)
+        routes.pop(pos)
+    if host:
+        if claims_host(result, host):
+            raise RuntimeError("运行中的站点或通配符已使用此域名，请更换域名。")
+        routes.insert(pos, panel_route(after, host))
+    return name, result
+
+
 class SharedCaddy:
     def __init__(self, info):
         self.pid = info["pid"]
@@ -70,7 +109,7 @@ class SharedCaddy:
             raise RuntimeError("现有 Caddy 无法解析站点配置，已保留原文件。请检查域名冲突和导入文件。")
         return json.loads(result.stdout)
 
-    def request(self, data=None):
+    def request(self, data=None, path=None, etag=None):
         # Never send a site's configuration to another Caddy instance or a remote address.
         addr, port = self.socket
         listeners = subprocess.run(["ss", "-Hlntp", f"sport = :{port}"], text=True,
@@ -80,40 +119,63 @@ class SharedCaddy:
             raise RuntimeError("无法确认现有 Caddy 的本机管理端口，未向其他服务发送配置。")
         conn = http.client.HTTPConnection(addr, port, timeout=45)
         try:
-            headers = {"Host": f"localhost:{port}", "Content-Type": "application/json"}
+            headers = {"Host": self.admin_host, "Content-Type": "application/json"}
             if data is None:
-                conn.request("GET", "/config/", headers=headers)
+                conn.request("GET", path or "/config/", headers=headers)
             else:
-                conn.request("POST", "/load", json.dumps(data).encode(), headers)
+                if path:
+                    if not etag:
+                        raise RuntimeError("Caddy 不支持并发校验，未覆盖现有路由。请选 2 手动接入。")
+                    headers["If-Match"] = etag
+                conn.request("PATCH" if path else "POST", path or "/load", json.dumps(data).encode(), headers)
             response = conn.getresponse()
+            if response.status == 412:
+                raise RuntimeError("其他工具刚刚更新了 Caddy，未覆盖新配置。请稍后重试。")
             if not 200 <= response.status < 300:
                 raise RuntimeError("现有 Caddy 拒绝读取或重载配置，请检查管理接口和站点配置。")
             if data is None:
+                self.etag = response.getheader("ETag")
                 return json.loads(response.read())
         except http.client.HTTPException as exc:
             raise RuntimeError("Caddy 本机管理接口未正常响应。") from exc
         finally:
             conn.close()
 
-    def prepare(self, before, after, host):
+    def prepare(self, before, after, host, old_host=""):
         self.previous = self.adapt(before)
         admin = self.previous.get("admin", {})
-        listen = re.fullmatch(r"(?:localhost|127\.0\.0\.1):(\d+)", admin.get("listen", "localhost:2019"))
+        self.admin_host = admin.get("listen", "localhost:2019")
+        listen = re.fullmatch(r"(?:localhost|127\.0\.0\.1):(\d+)", self.admin_host)
         if admin.get("disabled") or not listen:
             raise RuntimeError("现有 Caddy 未启用本机重载接口。请选 2 手动接入，无需开放管理端口。")
         self.socket = ("127.0.0.1", int(listen[1]))
-        if host and claims_host(self.previous, host):
+        if host and host != old_host and claims_host(self.previous, host):
             raise RuntimeError("该域名已由其他站点或通配符使用，请换一个域名。")
         self.next = self.adapt(after)
         if self.next.get("admin", {}) != admin:
             raise RuntimeError("重载会改变 Caddy 管理接口，已取消。")
-        if self.request() != self.previous:
-            raise RuntimeError("Caddy 运行配置与文件不一致，未修改。请先用原管理工具同步。")
+        live = self.request()
+        self.route_path = None
+        if live != self.previous:
+            name, target = overlay(live, self.previous, self.next, old_host, host)
+            self.route_path = f"/config/apps/http/servers/{name}/routes"
+            self.previous, self.next = live, target
+            print("检测到独立运行的站点配置，仅更新面板域名对应的路由。")
 
     def reload(self, rollback=False):
         source, target = (self.next, self.previous) if rollback else (self.previous, self.next)
         current = self.request()
         if current == target:
+            return
+        if self.route_path:
+            _, expected = https_server(source)
+            _, updated = https_server(target)
+            routes = self.request(path=self.route_path)
+            if routes == updated:
+                return
+            if current != source or routes != expected:
+                raise RuntimeError("其他工具更新了运行配置，未覆盖已有站点。")
+            self.request(updated, path=self.route_path, etag=self.etag)
             return
         if current != source:
             raise RuntimeError("其他工具更新了运行配置，已停止重载，请核对 Caddy 站点。")

@@ -29,7 +29,7 @@ class MenuTests(unittest.TestCase):
             self.assertIn(label, result)
         self.assertNotIn("\033", result)
 
-    def test_access_retries_until_explicit_return(self):
+    def test_access_retries_bad_input_and_returns_on_success(self):
         apply = Mock(side_effect=[ValueError("Invalid"), None])
         with patch.object(console.sys.stdin, "isatty", return_value=True), \
              patch.object(console, "output", return_value=""), \
@@ -38,6 +38,12 @@ class MenuTests(unittest.TestCase):
             console.access_menu(False, "env", apply)
         self.assertEqual(apply.call_count, 2)
         show.assert_called_once_with("env")
+
+    def test_access_failure_returns_to_main_without_another_prompt(self):
+        with patch.object(console.sys.stdin, "isatty", return_value=True), \
+             patch.object(console, "access", side_effect=[("1", "panel.example.org")]), \
+             patch("builtins.print"):
+            console.access_menu(False, "env", Mock(side_effect=RuntimeError("conflict")))
 
     def test_managed_site_validation_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
