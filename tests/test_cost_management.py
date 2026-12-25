@@ -49,7 +49,18 @@ class CostManagementTests(unittest.TestCase):
                 ("Virtual Machines", vm, 0, "USD")]
         result = cost_management.billing_evidence(rows, 0.000006, "USD")
         self.assertIn("与免费抵扣相符", result["note"])
-        self.assertIn("带宽 0.000006", result["summary"])
+        self.assertNotIn("带宽", result["summary"])
+        significant = cost_management.billing_evidence(
+            [("Bandwidth", vm, 0.05, "USD"), ("Storage", disk, 0, "USD"), ("Virtual Machines", vm, 0, "USD")],
+            0.05, "USD",
+        )
+        self.assertIn("带宽 0.05", significant["summary"])
+        self.assertNotIn("带宽", cost_management.overview_evidence({
+            "evidence": {"summary": "VM 计算 1.5 · 托管盘 0 · 公网 IP 2.9 · 带宽 0.000084（USD）", "note": "n", "status": "paid_detected"}
+        })["summary"])
+        self.assertNotIn("带宽", cost_management.overview_evidence({
+            "evidence": {"summary": "VM 计算 0 · 托管盘 0 · 公网 IP 1.2 · 带宽 5e-07（USD）", "note": "n", "status": "free_verified_in_bill"}
+        })["summary"])
         self.assertNotIn("相符", cost_management.billing_evidence(rows[:2], 0.000006, "USD")["note"])
         self.assertIsNone(cost_management.billing_evidence(rows, 3, "USD"))
         rows.append(("Virtual Machines", vm, 0.01, "USD"))

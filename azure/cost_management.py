@@ -1,3 +1,4 @@
+import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from math import ceil, isfinite
@@ -256,12 +257,22 @@ def _bill_amount(amount):
     return f"{amount:.6f}".rstrip("0").rstrip(".")
 
 
+_DUST_BANDWIDTH_RE = re.compile(r" · 带宽 (?:0(?:\.00\d*)?|[0-9]+(?:\.[0-9]+)?e-[0-9]+)(?=(?: · |（))")
+
+
+def _hide_dust_bandwidth(summary):
+    if not isinstance(summary, str):
+        return summary
+    return _DUST_BANDWIDTH_RE.sub("", summary)
+
+
 def _backfill_evidence_status(ev, overview):
     if not isinstance(ev, dict):
         return None
-    if ev.get("status"):
-        return ev
-    note = str(ev.get("note") or "")
+    cleaned = {**ev, "summary": _hide_dust_bandwidth(ev.get("summary"))}
+    if cleaned.get("status"):
+        return cleaned
+    note = str(cleaned.get("note") or "")
     if "计算或磁盘已有费用" in note:
         status = "paid_detected"
     elif "计算和磁盘明细均为零" in note or "与免费抵扣相符" in note:
@@ -273,7 +284,7 @@ def _backfill_evidence_status(ev, overview):
         status = "free_verified_in_bill" if (paid_net or (overview.get("month_to_date") or 0) > 0) else "inconclusive"
     else:
         status = "inconclusive"
-    return {**ev, "status": status}
+    return {**cleaned, "status": status}
 
 
 def overview_evidence(overview):
@@ -298,7 +309,7 @@ def overview_evidence(overview):
     ip = sum(r["cost"] for r in resources if str(r.get("resource_type")).lower() == "microsoft.network/publicipaddresses")
     if not ip or ip != values.get("Virtual Network") or set(values) - {"Virtual Network", "Virtual Machines", "Storage", "Bandwidth"}:
         return None
-    bandwidth = " · 带宽 " + _bill_amount(values["Bandwidth"]) if "Bandwidth" in values else ""
+    bandwidth = " · 带宽 " + _bill_amount(values["Bandwidth"]) if "Bandwidth" in values and abs(values["Bandwidth"]) >= 0.01 else ""
     return {
         "summary": f"VM 计算 0 · 存储 0 · 公网 IP {_bill_amount(ip)}{bandwidth}（{overview.get('currency') or 'USD'}）",
         "note": "服务汇总与免费抵扣相符，无法确认单台实例的免费资格或到期日。",
@@ -343,7 +354,10 @@ def billing_evidence(lines, total, currency):
         return key + (" 净额 " if key in adjusted else " ") + value
 
     keys = ["VM 计算", "托管盘", "公网 IP"]
-    keys.extend(k for k in ("带宽", "其他") if amounts.get(k) or k in adjusted)
+    keys.extend(
+        k for k in ("带宽", "其他")
+        if (k in adjusted) or (abs(amounts.get(k, 0)) >= 0.01 if k == "带宽" else bool(amounts.get(k)))
+    )
     core = ("VM 计算", "托管盘")
     if any(amounts.get(k, 0) > 0 for k in core):
         status = "paid_detected"
