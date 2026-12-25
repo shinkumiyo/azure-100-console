@@ -52,7 +52,7 @@ def show(path):
                 return
             base = "http://127.0.0.1:7777"
         else:
-            print("高风险 · HTTP 会明文传输密码和会话。请限制 7777 来源并尽快配置 HTTPS。")
+            print("  " + paint("1;31", "!") + " 高风险 · HTTP 会明文传输密码和会话，请限制 7777 来源并尽快启用 HTTPS。")
             ip = public_ip()
             if not ip and sys.stdin.isatty():
                 ip = input("未识别到公网 IPv4，请输入 VPS 公网 IP（回车跳过） > ").strip()
@@ -61,7 +61,7 @@ def show(path):
                 return
             base = "http://" + str(ipaddress.IPv4Address(ip)) + ":7777"
     link = base + "/" + cfg["AZURE_MANAGER_ENTRY"]
-    print("  " + paint("1", "安全入口") + "  请在浏览器打开完整链接")
+    print("  " + paint("1;36", "安全入口") + "  " + paint("2", "请在浏览器打开完整链接"))
     print("  " + paint("1;4;36", link))
 
 
@@ -69,32 +69,47 @@ def login_summary(path, credentials, deployment):
     """Render only at the destination terminal, after startup and access setup."""
     interactive = sys.stdin.isatty() and sys.stdout.isatty()
     title = deployment + " 部署完成" if deployment else "管理员密码已重置"
-    print("\n  " + paint("1;36", "Azure 100 Console") + "  " + paint("1;32", "✓ " + title))
-    rule()
+    if not interactive:
+        print("\n  Azure 100 Console  ·  " + title)
+        rule()
+        try:
+            show(path)
+        except (OSError, ValueError, EOFError, KeyError):
+            print("  未能显示入口，请在管理菜单选择 3 查看。", file=sys.stderr)
+        print("\n  临时密码仅显示一次  请保存登录信息，勿分享截图")
+        print("  管理菜单  az  ·  备用命令 " + MENU)
+        print(credentials.rstrip(), flush=True)
+        return
+    width = columns()
+    print()
+    box_top(width)
+    box_row("  " + paint("1;36", "Azure 100 Console"), paint("1;32", title) + "  ", width)
+    box_sep(width)
+    print("  " + paint("1;36", "[1] 登录地址"))
     try:
         show(path)
     except (OSError, ValueError, EOFError, KeyError):
         print("  未能显示入口，请在管理菜单选择 3 查看。", file=sys.stderr)
-    print("\n  " + paint("1;33", "临时密码仅显示一次") + "  请保存登录信息，勿分享截图")
-    if not interactive:
-        print("  管理菜单  az  ·  备用命令 " + MENU)
-        print(credentials.rstrip(), flush=True)
-        return
+    print()
+    print("  " + paint("1;33", "[2] 初始凭据（仅显示一次 · 勿分享截图）"))
     for line in credentials.rstrip().splitlines():
         label, _, value = line.partition("：")
         if label in ("管理员", "临时密码") and value:
             secret = label == "临时密码"
-            gap = " " * (10 - cells(label))
-            if columns() < 10 + cells(value):
-                gap = "\n  "
-            print("  " + paint("1", label) + gap + paint("1;30;103" if secret else "1;36", value))
+            gap = " " * max(2, 10 - cells(label))
+            if width < 14 + cells(value):
+                gap = "\n     "
+            styled = paint("1;30;103", value) if secret else paint("1;37", value)
+            print("     " + paint("1;36", label) + gap + styled)
         else:
-            print("\n  " + line)
-    rule()
-    print("  管理菜单  " + paint("1;36", "az") + "  ·  已有 Azure CLI 时用 " + MENU)
+            print("\n     " + paint("2", line))
+    print()
+    box_sep(width)
+    box_line("  " + paint("2", "管理命令") + " " + paint("1;36", "az") + paint("2", "  ·  备用 ") + paint("2", MENU), width)
+    box_bottom(width)
     if deployment:
         try:
-            input("\n  请先保存上方信息，按回车退出安装 › ")
+            input("\n  " + paint("1;33", "请确认已保存上方信息，按回车退出安装 › "))
         except (EOFError, KeyboardInterrupt):
             print()
 
@@ -160,8 +175,11 @@ def access(first=False):
         print("  配置文件  " + ext_caddy["config"])
     if kind == "manual":
         print("  不安装其他代理。请用原管理工具配置证书和反代，转发至 http://127.0.0.1:7777。")
-    print("\n  " + paint("1;36", "配置访问方式"))
-    rule()
+    print()
+    width = columns()
+    box_top(width)
+    box_row("  " + paint("1;36", "配置访问方式"), paint("2", name) + "  ", width)
+    box_sep(width)
     if kind != "manual":
         label = {"nginx": "复用 Nginx · 现有证书或 Certbot",
                  "new": "安装面板专用 Caddy · 自动 HTTPS",
@@ -169,8 +187,8 @@ def access(first=False):
         print("  " + paint("1;36", "[1]") + "  " + label)
     print("  " + paint("1;36", "[2]") + "  接入已有 HTTPS 反向代理")
     print("  " + paint("1;31", "[3]") + "  公网 HTTP · 7777（明文）")
-    print("  [0]  " + ("暂不开放，仅限本机（默认）" if first else "返回上一级"))
-    rule()
+    print("  " + paint("2", "[0]") + "  " + ("暂不开放，仅限本机（默认）" if first else "返回上一级"))
+    box_bottom(width)
     choice = input("  选择 › ").strip() or "0"
     if choice == "0" or (first and not choice):
         return None
@@ -355,14 +373,22 @@ def site(mode, host, template, root):
         raise
 
 
+def use_color():
+    return sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb"
+
+
 def paint(code, value):
-    if not sys.stdout.isatty() or "NO_COLOR" in os.environ or os.getenv("TERM") == "dumb":
+    if not use_color():
         return value
     return f"\033[{code}m{value}\033[0m"
 
 
+def strip_ansi(value):
+    return re.sub(r"\033\[[0-9;]*m", "", value)
+
+
 def columns():
-    return max(20, min(72, shutil.get_terminal_size().columns - 4))
+    return max(24, min(64, shutil.get_terminal_size().columns - 4))
 
 
 def rule():
@@ -370,35 +396,87 @@ def rule():
 
 
 def cells(label):
-    return sum(2 if unicodedata.east_asian_width(char) in ("W", "F") else 1 for char in label)
+    return sum(2 if unicodedata.east_asian_width(char) in ("W", "F") else 1 for char in strip_ansi(label))
+
+
+def box_top(width):
+    inner = max(10, width - 2)
+    print("  " + paint("2;36", "╭" + "─" * inner + "╮"))
+
+
+def box_sep(width):
+    inner = max(10, width - 2)
+    print("  " + paint("2;36", "├" + "─" * inner + "┤"))
+
+
+def box_bottom(width):
+    inner = max(10, width - 2)
+    print("  " + paint("2;36", "╰" + "─" * inner + "╯"))
+
+
+def box_line(text, width):
+    inner = max(10, width - 2)
+    pad = max(0, inner - cells(text))
+    print("  " + paint("2;36", "│") + text + " " * pad + paint("2;36", "│"))
+
+
+def box_row(left, right, width):
+    inner = max(10, width - 2)
+    gap = inner - cells(left) - cells(right)
+    if gap >= 2:
+        print("  " + paint("2;36", "│") + left + " " * gap + right + paint("2;36", "│"))
+    else:
+        box_line(left, width)
+        box_line("  " + right.lstrip(), width)
 
 
 def action_rows(rows, danger=()):
     width = columns()
+    framed = width >= 46
     for first, second in rows:
         def option(item):
             number, label = item
             color = "1;31" if number in danger else "1;36"
             return paint(color, f"[{number}]") + "  " + label
-        if width >= 58 and cells(second[1]) + 5 <= width // 2:
-            print("  " + option(first) + " " * (width // 2 - 5 - cells(first[1])) + option(second))
+        left = option(first)
+        right = option(second)
+        if framed and width >= 56 and cells(second[1]) + 5 <= (width - 4) // 2:
+            col_w = (width - 4) // 2
+            pad = max(1, col_w - cells(left))
+            line = "  " + left + " " * pad + right
+            box_line(line, width)
+        elif framed:
+            box_line("  " + left, width)
+            box_line("  " + right, width)
         else:
-            print("  " + option(first))
-            print("  " + option(second))
+            print("  " + left)
+            print("  " + right)
 
 
 def security():
     while True:
-        print("\n  " + paint("1;36", "Azure 100 Console") + "  /  安全与登录管理")
-        rule()
+        width = columns()
+        print()
+        if width >= 46:
+            box_top(width)
+            box_row("  " + paint("1;36", "Azure 100 Console"), paint("2", "安全与登录管理") + "  ", width)
+            box_sep(width)
+        else:
+            print("  " + paint("1;36", "Azure 100 Console"))
+            rule()
         action_rows((
             ((1, "最近登录记录"), (2, "查看封禁 IP")),
             ((3, "解封指定 IP"), (4, "解封全部 IP")),
             ((5, "更换安全入口"), (6, "冻结云端写入")),
             ((7, "恢复标准模式"), (8, "清空 IP 白名单")),
         ), danger=(4, 6, 8))
-        rule()
-        print("  [0]  返回主菜单")
+        if width >= 46:
+            box_sep(width)
+            box_line("  " + paint("2", "[0]  返回主菜单"), width)
+            box_bottom(width)
+        else:
+            rule()
+            print("  [0]  返回主菜单")
         print("  " + paint("2", "解封 IP 不会解除账号限制。"))
         action = input("  选择 › ").strip() or "0"
         if action == "0":
@@ -429,36 +507,58 @@ def security():
 
 def draw_menu(docker, version, running, origin, public):
     width = columns()
+    framed = width >= 46
     deployment = "Docker" if docker else "原生部署"
-    title = "Azure 100 Console"
-    print("\n  " + paint("1;36", title) +
-          (" " * (width - cells(title) - cells(deployment)) if width >= 32 else "\n  ") +
-          paint("1", deployment))
-    rule()
-    status = paint("1;32", "● 运行中") if running else paint("1;31", "○ 未运行")
-    sep = "    " if width >= 38 else "\n  "
-    print(f"  服务  {status}{sep}版本  {version}")
-    if origin:
-        host = origin.partition("://")[2] or origin
-        print("  访问  " + paint("32", "HTTPS") + ("  " if cells(host) + 15 <= width else "\n  ") + host)
-    elif public:
-        print("  访问  " + paint("1;31", "公网 HTTP · 7777"))
-        print("  " + paint("33", "明文传输，建议选 4 启用 HTTPS"))
+    status_text = "运行中" if running else "未运行"
+    status = paint("1;32", "● " + status_text) if running else paint("1;31", "○ " + status_text)
+    print()
+    if framed:
+        box_top(width)
+        box_row("  " + paint("1;36", "Azure 100 Console"), paint("1;37", deployment) + "  ", width)
+        box_sep(width)
+        box_row(f"  {status}", paint("2", "版本 ") + paint("1", version) + "  ", width)
+        if origin:
+            host = origin.partition("://")[2] or origin
+            box_line("  " + paint("32", "HTTPS") + "  " + host, width)
+        elif public:
+            box_line("  " + paint("1;31", "公网 HTTP · 7777") + paint("33", "  建议选 4 启用 HTTPS"), width)
+        else:
+            box_line("  " + paint("2", "访问") + "  仅本机  " + paint("33", "选 4 配置域名"), width)
+        if not running:
+            box_line("  " + paint("33", "服务未运行，选 1 检查或选 6 重启"), width)
+        box_sep(width)
+        box_line("  " + paint("1", "日常管理"), width)
     else:
-        print("  访问  仅本机  " + paint("33", "选 4 配置域名"))
-    if not running:
-        print("  " + paint("33", "服务未运行，选 1 检查或选 6 重启。"))
-    rule()
-    print("  " + paint("1", "面板管理"))
+        print("  " + paint("1;36", "Azure 100 Console"))
+        print("  " + deployment)
+        rule()
+        print(f"  {status}   版本 {version}")
+        if origin:
+            host = origin.partition("://")[2] or origin
+            print("  " + paint("32", "HTTPS") + "  " + host)
+        elif public:
+            print("  " + paint("1;31", "公网 HTTP · 7777"))
+        else:
+            print("  仅本机 · 选 4 配置域名")
+        rule()
     action_rows((
         ((1, "检查服务状态"), (2, "检查并升级面板")),
         ((3, "查看登录入口"), (4, "配置 HTTPS / 公网 HTTP")),
         ((5, "安全与登录管理"), (6, "重启面板")),
     ))
-    print("\n  " + paint("1;33", "需确认") + paint("2", "   回车默认取消"))
+    if framed:
+        box_line("", width)
+        box_line("  " + paint("1;33", "高危操作") + paint("2", "  回车默认取消"), width)
+    else:
+        print()
     action_rows((((7, "重置密码并清除验证方式"), (8, "完整卸载并删除本机数据")),), danger=(7, 8))
-    rule()
-    print("  [0]  退出")
+    if framed:
+        box_sep(width)
+        box_line("  " + paint("2", "[0]  退出"), width)
+        box_bottom(width)
+    else:
+        rule()
+        print("  [0]  退出")
 
 
 def dashboard(docker):

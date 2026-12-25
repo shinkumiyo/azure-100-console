@@ -303,6 +303,8 @@ def configure(mode, value):
             ready(host, True)
     except BaseException:
         print("配置未完成，正在恢复此前的访问方式。")
+        if mode == "1" and inspect(PROXY):
+            subprocess.run(["docker", "logs", "--tail", "25", PROXY], check=False)
         atomic(ENV, old)
         restore(NAME, prior)
         restore(PROXY, prior_proxy)
@@ -370,11 +372,22 @@ def prune_old_images(keep_ids):
             pass
 
 
+def _stage(step, total, title):
+    filled = int(12 * step / total)
+    pct = int(100 * step / total)
+    bar = "━" * filled + "─" * (12 - filled)
+    if sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb":
+        print(f"  \033[36m{bar}\033[0m {pct:>3d}%  [{step}/{total}] {title}", flush=True)
+    else:
+        print(f"  [{step}/{total}] {title}", flush=True)
+
+
 def upgrade(src, rev, legacy=False):
     check_menu()
     old = owned(NAME, NAME, legacy=legacy)
     require(old and not inspect(NAME + "-previous"), "未找到可升级实例或上次升级未完成")
     db_file = STATE / "database.db"
+    _stage(1, 4, "检查运行中任务")
     if os.getenv("AZ100_FORCE_UPGRADE") != "1":
         running = active_tasks(db_file)
         if running:
@@ -386,7 +399,9 @@ def upgrade(src, rev, legacy=False):
     originals = {path: (path.read_text(), path.stat().st_mode & 0o777) if path.is_file() else None
                  for path in menu_files}
     replacing_menu = False
+    _stage(2, 4, "构建新版本镜像（未变更依赖自动命中缓存）")
     image = build(src, rev)
+    _stage(3, 4, "停止旧容器、拍摄数据库快照并启动新版本")
     docker("stop", "-t", TIMEOUT, old["Id"])
     try:
         docker("rename", old["Id"], NAME + "-previous")
@@ -415,6 +430,7 @@ def upgrade(src, rev, legacy=False):
                 else:
                     path.unlink(missing_ok=True)
         raise
+    _stage(4, 4, "清理旧容器与旧镜像")
     docker("rm", old["Id"])
     prune_old_images({image, old["Image"]})
     print("面板已升级到", rev[:10])

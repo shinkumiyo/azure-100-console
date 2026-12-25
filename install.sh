@@ -56,20 +56,37 @@ lock_release() {
     exec 9>/run/lock/azure-manager-install.lock
     flock -n 9 || die "已有安装或升级任务运行中"
 }
+# Render clean stage progress bar on TTY, plain lines in logs/pipes.
+stage() {
+    local step=$1 total=$2 title=$3
+    if [[ -t 1 && -z ${NO_COLOR:-} && ${TERM:-} != dumb ]]; then
+        local filled=$((step * 12 / total)) pct=$((step * 100 / total)) bar="" i
+        for ((i = 0; i < 12; i++)); do
+            if ((i < filled)); then bar+="="; else bar+="-"; fi
+        done
+        printf '\n  \033[36m[%s]\033[0m %3d%%  \033[1;37m[%s/%s] %s\033[0m\n' "$bar" "$pct" "$step" "$total" "$title"
+    else
+        printf '[%s/%s] %s\n' "$step" "$total" "$title"
+    fi
+}
 # Only for non-interactive package tools. Never redirect credentials or entry links here.
 package_step() {
     local title=$1 started=$SECONDS log status timer='' owner=$BASHPID
     shift
     log=$(mktemp /tmp/az100-install.XXXXXXXX)
-    printf '      %s…' "$title"
-    if [[ -t 1 ]]; then
+    if [[ -t 1 && -z ${NO_COLOR:-} && ${TERM:-} != dumb ]]; then
+        printf '      %s…' "$title"
         (
             exec 9>&-
-            while sleep 3 && kill -0 "$owner" 2>/dev/null; do
-                printf '\r      %s… %ds' "$title" "$((SECONDS - started))"
+            local frames=('|' '/' '-' '\') idx=0
+            while sleep 0.5 && kill -0 "$owner" 2>/dev/null; do
+                printf '\r      \033[36m%s\033[0m %s… %ds' "${frames[$((idx % 4))]}" "$title" "$((SECONDS - started))"
+                idx=$((idx + 1))
             done
         ) &
         timer=$!
+    else
+        printf '      %s…' "$title"
     fi
     if "$@" >"$log" 2>&1; then status=0; else status=$?; fi
     if [[ -n $timer ]]; then
@@ -77,10 +94,14 @@ package_step() {
         wait "$timer" 2>/dev/null || :
     fi
     if ((status)); then
-        printf ' 失败（退出码 %s）。请在本机查看日志 %s\n' "$status" "$log" >&2
+        printf '\r      失败（退出码 %s）：%s。日志 %s\n' "$status" "$title" "$log" >&2
         return "$status"
     fi
-    printf ' 完成（%ds）\n' "$((SECONDS - started))"
+    if [[ -t 1 && -z ${NO_COLOR:-} && ${TERM:-} != dumb ]]; then
+        printf '\r      \033[32m完成\033[0m  %s（%ds）          \n' "$title" "$((SECONDS - started))"
+    else
+        printf ' 完成（%ds）\n' "$((SECONDS - started))"
+    fi
     rm -f -- "$log"
 }
 
@@ -161,9 +182,12 @@ install_release() {
     fi
     local runtime
     umask 022
-    echo '[1/5] 检查系统依赖'
+    if [[ -t 1 && -z ${NO_COLOR:-} && ${TERM:-} != dumb ]]; then
+        printf '\n  \033[1;36mAzure 100 Console\033[0m  ·  %s\n' "$([[ $action == 2 ]] && echo '升级面板' || echo '首次安装')"
+    fi
+    stage 1 5 检查系统依赖
     install_dependencies "$action"
-    echo '[2/5] 准备面板版本'
+    stage 2 5 准备面板版本
     umask 077
     source_tree "$@"
     [[ -f $src/azure/admin_security.py && -f $src/install.sh && -f $src/deploy/az100-menu.sh && -f $src/deploy/caddy_manager.py ]] || die "此版本缺少安全模块或管理脚本"
@@ -193,7 +217,7 @@ install_release() {
         cp "$src"/requirements{,-base}.txt "$release/"
         # The root-only checkout uses umask 077. Publish only code and public assets.
         chmod -R u=rwX,go=rX "$release/azure"
-        echo '[3/5] 准备独立 Python 环境'
+        stage 3 5 准备独立 Python 环境
         local py_tag req_hash venv_dir pip_cache
         if [[ $runtime == managed ]]; then
             py_tag=managed-3.12
@@ -207,7 +231,7 @@ install_release() {
         if [[ -f $venv_dir/.az100-ready && -x $venv_dir/bin/python && -x $venv_dir/bin/gunicorn ]]; then
             echo '      依赖清单未变化，复用已有 Python 环境'
             ln -s "../../venvs/${req_hash}-${py_tag}" "$release/.venv"
-            echo '[4/5] 校验已复用环境'
+            stage 4 5 校验已复用环境
             package_step 检查依赖兼容性 "$release/.venv/bin/pip" check
         else
             # Build directly at the final path (locked by flock) so venv shebangs stay valid.
@@ -231,7 +255,7 @@ install_release() {
                     exit 1
                 fi
             fi
-            echo '[4/5] 安装面板依赖（已启用本地轮子缓存）'
+            stage 4 5 安装面板依赖（已启用本地轮子缓存）
             if ! PIP_CACHE_DIR="$pip_cache" package_step 安装面板依赖 "$venv_dir/bin/pip" install --disable-pip-version-check -r "$release/requirements.txt"; then
                 rm -rf --one-file-system -- "$venv_dir"
                 exit 1
@@ -331,7 +355,7 @@ PY
     install -m 0700 "$src/install.sh" /usr/local/sbin/az100
     install -m 0755 "$src/deploy/az100-menu.sh" /etc/profile.d/az100-menu.sh
     sh /etc/profile.d/az100-menu.sh install
-    echo '[5/5] 启动面板并检查安全入口'
+    stage 5 5 启动面板并检查安全入口
     systemctl daemon-reload
     # Create the account before starting the service. Keep the one-time output in memory.
     local first_login
