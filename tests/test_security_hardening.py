@@ -594,12 +594,14 @@ class SecurityHardeningTests(unittest.TestCase):
                     self.assertEqual(mode, "2")
                 self.assertEqual(caddy.read_text(encoding="utf-8"), "beta.example.com {\n    respond ok\n}\n")
 
-    def test_createvm_presets_nested_inside_form_grid(self):
+    def test_createvm_form_has_only_grid_and_cost_aside_as_visible_children(self):
         html = (ROOT / "azure" / "templates" / "createvm.html").read_text(encoding="utf-8")
+        self.assertNotIn('id="preset-list"', html)
         form_start = html.index('id="create-vm-form"')
         grid_start = html.index('<div class="row app-form-grid">', form_start)
-        preset_pos = html.index('id="preset-list"', form_start)
-        self.assertGreater(preset_pos, grid_start)
+        aside_start = html.index('<aside id="create-vm-cost-preview"', form_start)
+        self.assertLess(grid_start, aside_start)
+        self.assertNotIn("<details", html[form_start:grid_start])
 
     def test_coin_sound_resolution_uses_coin_name(self):
         with app_module.app.test_request_context("/"):

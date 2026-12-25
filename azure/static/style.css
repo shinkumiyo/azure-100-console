@@ -1837,8 +1837,7 @@ dialog.auth-panel::backdrop { background: #0a1b3280; }
 }
 
 .fleet-inventory-details > summary,
-.inventory-system-details > summary,
-.preset-details > summary {
+.inventory-system-details > summary {
   list-style: none;
   cursor: pointer;
   user-select: none;
@@ -1847,14 +1846,12 @@ dialog.auth-panel::backdrop { background: #0a1b3280; }
 }
 
 .fleet-inventory-details > summary::-webkit-details-marker,
-.inventory-system-details > summary::-webkit-details-marker,
-.preset-details > summary::-webkit-details-marker {
+.inventory-system-details > summary::-webkit-details-marker {
   display: none;
 }
 
 .fleet-inventory-details > summary:hover,
-.inventory-system-details > summary:hover,
-.preset-details > summary:hover {
+.inventory-system-details > summary:hover {
   background: rgba(15, 118, 110, 0.06);
 }
 

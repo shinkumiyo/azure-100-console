@@ -150,31 +150,6 @@
     <input type="hidden" name="size" id="vm-size-value" value="{{ values.get('size', 'Standard_B2ats_v2') }}">
 
     <div class="row app-form-grid">
-        <div class="col-12">
-            <details class="glass-subpanel px-3 py-2 border preset-details">
-                <summary class="fw-semibold small d-flex align-items-center justify-content-between gap-2">
-                    <span class="d-inline-flex align-items-center gap-2">
-                        <i class="bi bi-bookmark-star text-primary" aria-hidden="true"></i>
-                        <span data-en="Deployment presets">开机模板</span>
-                    </span>
-                    <span class="disclosure-pill disclosure-pill-sm">
-                        <span class="disclosure-text-closed" data-en="Expand">展开</span>
-                        <span class="disclosure-text-open" data-en="Collapse">收起</span>
-                        <i class="bi bi-chevron-down disclosure-chevron" aria-hidden="true"></i>
-                    </span>
-                </summary>
-                <p class="small text-secondary mt-2 mb-2" data-en="Saved in this browser for this subscription. Excludes login details, ports and scripts. Review the estimate before submitting.">仅保存在本浏览器的当前订阅下，不保存登录信息、端口和脚本。应用后请复核报价再提交。</p>
-                <div class="d-flex gap-2 flex-wrap align-items-center">
-                    <select id="preset-list" class="form-select form-select-sm w-auto" style="min-width: 210px;" aria-label="Templates" disabled>
-                        <option value="" data-en="No saved presets yet">暂无已保存模板</option>
-                    </select>
-                    <button id="preset-save" type="button" class="btn btn-sm btn-outline-primary" data-en="Save current settings">保存当前配置</button>
-                    <button id="preset-apply" type="button" class="btn btn-sm btn-primary" data-en="Apply" disabled>应用</button>
-                    <button id="preset-remove" type="button" class="btn btn-sm btn-outline-secondary" data-en="Remove" disabled>移除</button>
-                </div>
-                <p class="small mt-1 mb-0" id="preset-status" role="status"></p>
-            </details>
-        </div>
         <div class="col-md-6">
             <label class="form-label" for="vm-name">名称</label>
             <input class="form-control form-control-sm" id="vm-name" type="text" name="tag" value="{{ values.get('tag', '') }}"
