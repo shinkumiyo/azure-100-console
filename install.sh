@@ -85,7 +85,27 @@ package_step() {
 }
 
 install_dependencies() {
+    local action=${1:-1}
     [[ -d /run/systemd/system ]] || die '原生部署需要 systemd。其他 Linux 请使用 setup.sh docker。'
+    local missing=0 cmd candidate
+    for cmd in curl git flock runuser useradd getent systemctl ss; do
+        command -v "$cmd" >/dev/null || missing=1
+    done
+    if [[ $action == 2 && $missing == 0 ]]; then
+        for candidate in python3.12 python3.11 python3.10 python3; do
+            if command -v "$candidate" >/dev/null &&
+               "$candidate" -Ic 'import sys, venv, ensurepip; sys.exit(not (3, 10) <= sys.version_info[:2] <= (3, 12))' 2>/dev/null; then
+                runtime=$candidate
+                echo '      系统依赖已就绪，跳过软件包索引更新'
+                return
+            fi
+        done
+        if [[ -x $root/python-runtime/bin/python3 || -x $root/current/.venv/bin/python ]]; then
+            runtime=managed
+            echo '      系统依赖已就绪，跳过软件包索引更新'
+            return
+        fi
+    fi
     if command -v apt-get >/dev/null; then
         package_step 更新软件包索引 apt-get update
         DEBIAN_FRONTEND=noninteractive package_step 安装系统依赖 apt-get install -y ca-certificates curl git python3 python3-venv python3-pip util-linux passwd iproute2
@@ -103,7 +123,6 @@ install_dependencies() {
         command -v "$cmd" >/dev/null || die "缺少命令 $cmd"
     done
     # Prefer a supported interpreter without changing the system default.
-    local candidate
     for candidate in python3.12 python3.11 python3.10 python3; do
         if command -v "$candidate" >/dev/null &&
            "$candidate" -Ic 'import sys, venv, ensurepip; sys.exit(not (3, 10) <= sys.version_info[:2] <= (3, 12))' 2>/dev/null; then
@@ -143,7 +162,7 @@ install_release() {
     local runtime
     umask 022
     echo '[1/5] 检查系统依赖'
-    install_dependencies
+    install_dependencies "$action"
     echo '[2/5] 准备面板版本'
     umask 077
     source_tree "$@"
@@ -174,19 +193,58 @@ install_release() {
         cp "$src"/requirements{,-base}.txt "$release/"
         # The root-only checkout uses umask 077. Publish only code and public assets.
         chmod -R u=rwX,go=rX "$release/azure"
-        echo '[3/5] 创建独立 Python 环境'
+        echo '[3/5] 准备独立 Python 环境'
+        local py_tag req_hash venv_dir pip_cache
         if [[ $runtime == managed ]]; then
-            PIP_ROOT_USER_ACTION=ignore package_step 准备运行环境 python3 -Im pip install --only-binary=:all: --no-deps --target "$release/tools" 'uv==0.9.18'
-            UV_PYTHON_INSTALL_DIR="$release/python" package_step 安装独立运行环境 "$release/tools/bin/uv" venv --no-config \
-                --managed-python --python 3.12 --seed --quiet "$release/.venv"
-            chmod -R u=rwX,go=rX "$release/python"
+            py_tag=managed-3.12
         else
-            "$runtime" -Im venv "$release/.venv"
+            py_tag=$("$runtime" -Ic 'import sys;print(f"py{sys.version_info[0]}.{sys.version_info[1]}")')
+        fi
+        req_hash=$( (cd "$release" && sha256sum requirements.txt requirements-base.txt) | sha256sum | cut -c1-16 )
+        venv_dir="$root/venvs/${req_hash}-${py_tag}"
+        pip_cache="$root/.pip-cache"
+        install -d -m 0755 "$root/venvs" "$pip_cache"
+        if [[ -f $venv_dir/.az100-ready && -x $venv_dir/bin/python && -x $venv_dir/bin/gunicorn ]]; then
+            echo '      依赖清单未变化，复用已有 Python 环境'
+            ln -s "../../venvs/${req_hash}-${py_tag}" "$release/.venv"
+            echo '[4/5] 校验已复用环境'
+            package_step 检查依赖兼容性 "$release/.venv/bin/pip" check
+        else
+            # Build directly at the final path (locked by flock) so venv shebangs stay valid.
+            rm -rf --one-file-system -- "$venv_dir"
+            if [[ $runtime == managed ]]; then
+                local uv_dir="$root/.uv-tools"
+                local py_store="$root/python-runtime"
+                if [[ ! -x $uv_dir/bin/uv ]]; then
+                    PIP_ROOT_USER_ACTION=ignore PIP_CACHE_DIR="$pip_cache" package_step 准备运行环境 python3 -Im pip install --only-binary=:all: --no-deps --target "$uv_dir" 'uv==0.9.18'
+                fi
+                install -d -m 0755 "$py_store"
+                if ! UV_PYTHON_INSTALL_DIR="$py_store" package_step 安装独立运行环境 "$uv_dir/bin/uv" venv --no-config \
+                    --managed-python --python 3.12 --seed --quiet "$venv_dir"; then
+                    rm -rf --one-file-system -- "$venv_dir"
+                    exit 1
+                fi
+                chmod -R u=rwX,go=rX "$py_store"
+            else
+                if ! "$runtime" -Im venv "$venv_dir"; then
+                    rm -rf --one-file-system -- "$venv_dir"
+                    exit 1
+                fi
+            fi
+            echo '[4/5] 安装面板依赖（已启用本地轮子缓存）'
+            if ! PIP_CACHE_DIR="$pip_cache" package_step 安装面板依赖 "$venv_dir/bin/pip" install --disable-pip-version-check -r "$release/requirements.txt"; then
+                rm -rf --one-file-system -- "$venv_dir"
+                exit 1
+            fi
+            if ! package_step 检查依赖兼容性 "$venv_dir/bin/pip" check; then
+                rm -rf --one-file-system -- "$venv_dir"
+                exit 1
+            fi
+            touch "$venv_dir/.az100-ready"
+            chmod -R u=rwX,go=rX "$venv_dir"
+            ln -s "../../venvs/${req_hash}-${py_tag}" "$release/.venv"
         fi
         runtime="$release/.venv/bin/python"
-        echo '[4/5] 下载并安装依赖，首次运行可能需要几分钟'
-        package_step 安装面板依赖 "$release/.venv/bin/pip" install --disable-pip-version-check -r "$release/requirements.txt"
-        package_step 检查依赖兼容性 "$release/.venv/bin/pip" check
         (cd "$release" && AZURE_MANAGER_DATABASE_URI=sqlite:///:memory: AZURE_MANAGER_MASTER_KEY="$("$runtime" -Ic 'import secrets;print(secrets.token_urlsafe(48))')" \
             PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=azure .venv/bin/python -c 'import app')
     )
@@ -234,6 +292,26 @@ install_release() {
         if systemctl is-active --quiet azure-executor.service || systemctl is-enabled --quiet azure-executor.service 2>/dev/null; then
             systemctl restart azure-executor.service || echo '警告：azure-executor.service 重启失败，请检查 journalctl -u azure-executor' >&2
         fi
+        # Prune older releases (keep current + previous) and unreferenced cached venvs.
+        local old_rel real_cur real_prev cached_v kept_v in_use rel_dir
+        real_cur=$(readlink -f "$release")
+        real_prev=$(readlink -f "$previous")
+        for old_rel in "$root/releases"/*; do
+            [[ -d $old_rel && ! -L $old_rel ]] || continue
+            rel_dir=$(readlink -f "$old_rel")
+            [[ $rel_dir == "$real_cur" || $rel_dir == "$real_prev" ]] && continue
+            [[ $rel_dir == "$root/releases/"* ]] && rm -rf --one-file-system -- "$rel_dir"
+        done
+        for cached_v in "$root/venvs"/*; do
+            [[ -d $cached_v && ! -L $cached_v ]] || continue
+            [[ $(basename "$cached_v") == .staging-* ]] && continue
+            in_use=0
+            for rel_dir in "$real_cur" "$real_prev"; do
+                kept_v=$(readlink -f "$rel_dir/.venv" 2>/dev/null || true)
+                [[ $kept_v == "$(readlink -f "$cached_v")" ]] && in_use=1
+            done
+            [[ $in_use == 0 && $cached_v == "$root/venvs/"* ]] && rm -rf --one-file-system -- "$cached_v"
+        done
         echo '面板升级完成。输入 az 打开菜单，选择 3 查看入口。'
         return
     fi
