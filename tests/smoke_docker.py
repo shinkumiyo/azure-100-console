@@ -43,6 +43,10 @@ def check():
     ca = dm.HOME / "certs/caddy/pki/authorities/local/root.crt"
     with patch.object(dm, "caddyfile", return_value=cfg), patch.dict(os.environ, CURL_CA_BUNDLE=str(ca)):
         try:
+            busy = subprocess.run(["ss", "-Hlntp", "( sport = :80 or sport = :443 )"],
+                                  text=True, capture_output=True).stdout.strip()
+            if busy:
+                print("Pre-existing 80/443 listeners:", busy)
             dm.configure("1", "panel.example.test")
         except BaseException:
             print("CA exists:", ca.is_file())

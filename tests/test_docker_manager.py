@@ -161,3 +161,21 @@ class ContainerOwnershipTests(unittest.TestCase):
         mock_docker.assert_any_call("image", "rm", tag_drop)
         self.assertEqual([c.args for c in mock_docker.call_args_list if c.args[:2] == ("image", "rm")],
                          [("image", "rm", tag_drop)])
+
+    def test_ready_tls_fails_fast_on_caddy_port_conflict(self):
+        import subprocess
+
+        def fake_run(cmd, text=True, capture_output=True, **kwargs):
+            if cmd[0] == "curl":
+                return subprocess.CompletedProcess(cmd, 7, "", "curl: (7) Failed to connect")
+            if cmd[:2] == ["docker", "inspect"]:
+                return subprocess.CompletedProcess(cmd, 0, "restarting 2\n", "")
+            if cmd[:2] == ["docker", "logs"]:
+                return subprocess.CompletedProcess(cmd, 0, "", "listen tcp :443: bind: address already in use")
+            raise AssertionError(f"unexpected cmd: {cmd}")
+
+        with patch.object(dm.subprocess, "run", side_effect=fake_run), \
+             patch.object(dm.time, "sleep") as sleep_mock:
+            with self.assertRaisesRegex(RuntimeError, "80 / 443"):
+                dm.ready("panel.example.test", tls=True)
+        sleep_mock.assert_not_called()

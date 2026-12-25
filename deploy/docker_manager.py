@@ -144,6 +144,34 @@ def cli(image, *args, capture=False):
                   capture=capture)
 
 
+def _proxy_fail_reason():
+    """Return a concise failure message if the managed Caddy container exited or crash-looped."""
+    try:
+        state = subprocess.run(
+            ["docker", "inspect", "-f", "{{.State.Status}} {{.RestartCount}}", PROXY],
+            text=True, capture_output=True, timeout=5,
+        )
+        if state.returncode != 0:
+            return None
+        parts = state.stdout.strip().split()
+        if len(parts) != 2:
+            return None
+        status, restarts_raw = parts
+        restarts = int(restarts_raw) if restarts_raw.isdigit() else 0
+        if status not in ("exited", "dead", "restarting") and restarts < 1:
+            return None
+        logs = subprocess.run(
+            ["docker", "logs", "--tail", "15", PROXY],
+            text=True, capture_output=True, timeout=5,
+        )
+        combined = ((logs.stdout or "") + "\n" + (logs.stderr or "")).lower()
+        if "address already in use" in combined:
+            return "80 / 443 端口已被其他服务占用，请先停止占用进程或选 2 接入现有反向代理。"
+        return f"Caddy 代理容器启动失败（status={status}, restarts={restarts}）"
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
 def ready(host="", tls=False):
     until = time.monotonic() + (130 if tls else 40)
     last_reason = ""
@@ -166,6 +194,10 @@ def ready(host="", tls=False):
                     err = (res.stderr or "").strip().splitlines()
                     msg = err[-1][:100] if err else ""
                     last_reason = f"curl={res.returncode}" + (f" ({msg})" if msg else "")
+                    if res.returncode == 7:
+                        proxy_err = _proxy_fail_reason()
+                        if proxy_err:
+                            raise RuntimeError(proxy_err)
             else:
                 with contextlib.closing(http.client.HTTPConnection("127.0.0.1", 7777, timeout=3)) as conn:
                     headers = {"Host": host, "X-Forwarded-Proto": "https"} if host else {}
