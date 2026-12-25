@@ -32,9 +32,9 @@ If your previous Docker install lacks the menu, export an encrypted backup first
 
 ## 运维 · Operations
 
-重新登录 SSH 后运行 `az`，或直接运行 `sudo /usr/local/sbin/az100`。选 2 自动检查发布版本，按 1 升级，按 0 取消。更新不生成备份，启动检查失败时尝试切回原容器，不撤销数据库变更。
+运行 `az`，已有同名命令时可直接运行 `sudo /usr/local/sbin/az100`。选 2 自动检查发布版本，按 1 升级，按 0 取消。更新不生成备份，启动检查失败时尝试切回原容器，不撤销数据库变更。
 
-Reconnect over SSH and type `az`, or use `sudo /usr/local/sbin/az100`. Choose 2 to check for updates and 1 to proceed or 0 to cancel. No backup is created. Startup failures trigger a container rollback without reverting database changes.
+Type `az`, or use `sudo /usr/local/sbin/az100` if you already have an az command. Choose 2 to check for updates and 1 to proceed or 0 to cancel. No backup is created. Startup failures trigger a container rollback without reverting database changes.
 
 | 按键 / Key | 功能 / Action |
 | --- | --- |

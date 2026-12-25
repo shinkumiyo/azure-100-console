@@ -38,7 +38,13 @@ def exercise(menu, binary, uninstall=False):
             else:
                 raise RuntimeError("Existing site did not respond")
             with patch.dict(os.environ, CURL_CA_BUNDLE=str(ca)):
-                output = capture(menu, "5", answer="1\npanel.custom.test\n")
+                try:
+                    output = capture(menu, "5", answer="1\npanel.custom.test\n")
+                except subprocess.CalledProcessError as exc:
+                    for line in exc.stderr.splitlines():
+                        if line.startswith(("未完成配置", "操作未完成", "RuntimeError:")):
+                            print(line[:150])
+                    raise
                 assert "复用现有 Caddy" in output
                 assert cfg.read_bytes().startswith(original)
                 assert cfg.read_bytes().count(b"panel.custom.test {") == 1

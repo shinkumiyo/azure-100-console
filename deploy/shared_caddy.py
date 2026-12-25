@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import tempfile
 
 
 def trusted_file(path):
@@ -55,9 +56,16 @@ class SharedCaddy:
         self.socket = None
 
     def adapt(self, data):
-        result = subprocess.run(
-            [str(self.binary), "adapt", "--config", "-", "--adapter", "caddyfile"],
-            cwd=self.path.parent, input=data, capture_output=True, timeout=30, **self.identity)
+        # A real sibling file preserves relative imports and works on versions
+        # whose "adapt" subcommand treats "-" as a literal file name.
+        with tempfile.NamedTemporaryFile(dir=self.path.parent, prefix=".az100-") as candidate:
+            candidate.write(data)
+            candidate.flush()
+            os.fchown(candidate.fileno(), self.identity["user"], self.identity["group"])
+            os.fchmod(candidate.fileno(), 0o400)
+            result = subprocess.run(
+                [str(self.binary), "adapt", "--config", candidate.name, "--adapter", "caddyfile"],
+                cwd=self.path.parent, capture_output=True, timeout=30, **self.identity)
         if result.returncode:
             raise RuntimeError("现有 Caddy 无法解析站点配置，已保留原文件。请检查域名冲突和导入文件。")
         return json.loads(result.stdout)

@@ -31,7 +31,7 @@
 
 ## 运维菜单
 
-重新登录 SSH 后，在加载 /etc/profile.d 的交互式登录 Shell 输入 `az`，再按数字选择，0 退出。仅无参数的 `az` 打开菜单，`az login` 等命令仍交给 Azure CLI。首次安装的当前终端或未加载 /etc/profile.d 的 Shell 可执行 `sudo /usr/local/sbin/az100`。root 无需 sudo。
+输入 `az`，再按数字选择，0 退出。安装器只在没有同名命令时添加快捷方式。如果已安装 Azure CLI，当前终端可执行 `sudo /usr/local/sbin/az100`，root 无需 sudo。新登录的交互式 Shell 加载 /etc/profile.d 后，无参数的 `az` 打开菜单，`az login` 等命令仍交给 Azure CLI。
 
 | 选项 | 功能 |
 | --- | --- |

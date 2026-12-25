@@ -52,7 +52,9 @@ Choose how you want to connect first. When deployment finishes, the terminal sho
 
 > **HTTP exposes passwords and session cookies in transit.** Set up HTTPS before connecting an Azure subscription. Once HTTPS works, the dashboard listens on loopback only. Remove any inbound rules you added for port 7777.
 
-If you skipped setup, run `sudo /usr/local/sbin/az100` and choose **5**. After you reconnect to the server, type `az` to open the menu. Enter the numbers at the menu prompt.
+If you skipped setup, type `az` and choose **5**. If the current shell already uses Azure CLI or cannot find `az`, run `sudo /usr/local/sbin/az100` (omit sudo as root). Enter the numbers at the menu prompt.
+
+Choose **0** to postpone setup and see the temporary password once. **Ctrl+C** cancels the access wizard without displaying it. The panel is already installed. Choose **4** to reset the password, then **5** to configure access.
 
 Choose **3** and copy the entire URL, including its random path, into your browser. Sign in with your temporary credentials and follow the two steps in your browser.
 
