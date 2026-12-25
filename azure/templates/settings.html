@@ -167,7 +167,7 @@
                 <p class="small text-body-secondary mt-2">请通过已配置的 HTTPS 域名管理验证器和 Passkey。</p>
                 {% else %}
             <form id="factor-settings">
-                <p class="small text-body-secondary">可选一种。Passkey 支持设备解锁登录，保留密码登录。验证器 2FA 要求同时输入密码和 6 位动态码。</p>
+                <p class="small text-body-secondary" data-en="Passkeys disable password sign-in. Recover on the VPS with az → 4. Authenticator sign-in requires a password and a six-digit code.">绑定 Passkey 后仅可用它登录。设备丢失请在 VPS 用 az → 4 重置。验证器 2FA 登录需要密码和六位动态码。</p>
                 <div class="d-flex flex-wrap gap-2">
                     <input type="password" class="form-control w-auto" id="factor-password" autocomplete="current-password" placeholder="当前管理员密码" required>
                     {% if auth_mode == 'none' %}

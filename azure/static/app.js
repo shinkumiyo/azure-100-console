@@ -758,7 +758,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
     var confirmModal = document.getElementById("confirm-action-modal");
     if (confirmModal) {
+        var removal = document.getElementById("removal-check");
+        function clearRemoval() {
+            removal.hidden = removal.disabled = true;
+            removal.querySelectorAll("input").forEach(function (field) { field.value = ""; });
+        }
+        confirmModal.addEventListener("hidden.bs.modal", clearRemoval);
         confirmModal.addEventListener("show.bs.modal", function (event) {
+            clearRemoval();
             var trigger = event.relatedTarget;
             var sourceForm = trigger ? trigger.closest("form") : null;
             if (!trigger || !sourceForm) {
@@ -769,6 +776,10 @@ document.addEventListener("DOMContentLoaded", function () {
             var targetForm = document.getElementById("confirm-action-form");
             var fields = document.getElementById("confirm-action-fields");
             targetForm.action = sourceForm.action;
+            var deleting = /\/(vm|disk|ip)\/delete$/.test(new URL(sourceForm.action).pathname);
+            removal.hidden = removal.disabled = !deleting;
+            document.getElementById("confirm-action-submit").disabled =
+                deleting && !document.getElementById("removal-password");
             fields.replaceChildren();
             sourceForm.querySelectorAll('input[type="hidden"]').forEach(function (input) {
                 fields.appendChild(input.cloneNode(true));

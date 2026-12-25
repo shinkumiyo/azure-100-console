@@ -4,6 +4,7 @@ import ipaddress
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -226,6 +227,33 @@ def security():
             subprocess.run([MENU, "security", action])
 
 
+def draw_menu(docker, version, running, origin, public):
+    color = sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb"
+    def paint(code, label):
+        return f"\033[{code}m{label}\033[0m" if color else label
+
+    width = min(58, shutil.get_terminal_size().columns - 4)
+    rule = "  " + paint("2", "─" * max(16, width))
+    status = paint("32", "运行中") if running else paint("31", "未运行")
+    access = origin or (paint("1;31", "公网 HTTP · 7777 · 明文传输") if public else "仅本机访问")
+    print("\n  " + paint("1;36", "Azure 100 Console") + "   " + ("Docker" if docker else "原生部署"))
+    print(rule)
+    print(f"  服务   {status}    版本   {version}")
+    print(f"  访问   {access}")
+    print(rule)
+    groups = (
+        ("维护", ((1, "检查服务状态"), (2, "检查并升级面板"), (7, "重启面板"))),
+        ("访问", ((3, "查看登录入口"), (5, "配置 HTTPS 或公网访问"))),
+        ("安全", ((6, "安全与登录管理"), (4, "重置密码并清除验证方式"))),
+    )
+    for section, actions in groups:
+        print("  " + paint("1", section))
+        for key, title in actions:
+            print("    " + paint("36", f"[{key}]") + "  " + title)
+    print(rule)
+    print("  " + paint("31", "[8]  完整卸载") + "       [0]  退出")
+
+
 def dashboard(docker):
     root = Path("/var/lib/azure-100-console" if docker else "/opt/azure-manager/current")
     env = root / "panel.env" if docker else Path("/etc/azure-manager.env")
@@ -236,19 +264,9 @@ def dashboard(docker):
         running = state in ("active", "running")
         origin = cfg.get("AZURE_MANAGER_ORIGIN")
         public = cfg.get("AZURE_MANAGER_BIND") == "0.0.0.0:7777"
-        access_mode = origin or ("公网 HTTP · 7777 · 高风险" if public else "仅限本机 · 尚未开放")
         version = (root / "REVISION").read_text().strip()[:10] if (root / "REVISION").exists() else "本地"
-        print("\n  Azure 100 Console     " + ("Docker" if docker else "原生部署") + "  " + version)
-        print("  " + ("● 运行中" if running else "○ 未运行") + "   " + access_mode)
-        print("""
-  ── 面板管理 ───────────────────────────
-  1  运行检查          2  升级面板
-  3  查看安全入口      4  重置管理员密码
-  5  HTTPS 与公网访问  6  安全与登录管理
-  7  重启服务          8  完整卸载
-  ──────────────────────────────────────
-  0  退出""")
-        choice = input("  请选择 [0-8] > ").strip()
+        draw_menu(docker, version, running, origin, public)
+        choice = input("\n  输入编号 › ").strip()
         if choice == "0":
             break
         if choice == "6":

@@ -1944,7 +1944,8 @@ class AzureAuthAndFleetTests(unittest.TestCase):
             del_res = self.client.post(
                 f"/account/{cred.id}/vm/delete",
                 headers={"X-CSRFToken": token, "Accept": "application/json", "X-Requested-With": "fetch"},
-                data={"resource_group": "Demo-Group", "vm_name": "Demo-Group", "expected_subscription": cred.subscription_id},
+                data={"resource_group": "Demo-Group", "vm_name": "Demo-Group",
+                      "expected_subscription": cred.subscription_id, "admin_password": "password"},
             )
             self.assertEqual(del_res.status_code, 202)
             self.assertTrue(del_res.get_json()["ok"])

@@ -576,11 +576,11 @@ def migrate_credential_updated_at():
     if "updated_at" in columns:
         return
 
-    timestamp_type = "DATETIME" if db.engine.dialect.name in {"sqlite", "mysql"} else "TIMESTAMP"
     with db.engine.begin() as connection:
-        connection.execute(text(
-            "ALTER TABLE credential ADD COLUMN updated_at {}".format(timestamp_type)
-        ))
+        if db.engine.dialect.name in {"sqlite", "mysql"}:
+            connection.execute(text("ALTER TABLE credential ADD COLUMN updated_at DATETIME"))
+        else:
+            connection.execute(text("ALTER TABLE credential ADD COLUMN updated_at TIMESTAMP"))
         connection.execute(text(
             "UPDATE credential SET updated_at = CURRENT_TIMESTAMP WHERE updated_at IS NULL"
         ))
@@ -808,6 +808,10 @@ def _l2_cache_set(key, payload, signature=None, epoch_override=None):
         app.logger.warning("缓存写入失败 %s (%s)", key.split(":")[0], type(error).__name__)
 
 
+def escape_like(value):
+    return value.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+
+
 def _l2_cache_delete(*keys, prefix=None):
     try:
         with db.engine.begin() as connection:
@@ -815,8 +819,8 @@ def _l2_cache_delete(*keys, prefix=None):
                 connection.execute(text("DELETE FROM api_cache WHERE key = :key"), {"key": k})
             if prefix:
                 connection.execute(
-                    text("DELETE FROM api_cache WHERE key LIKE :pat"),
-                    {"pat": prefix + "%"},
+                    text("DELETE FROM api_cache WHERE key LIKE :pat ESCAPE '!'"),
+                    {"pat": escape_like(prefix) + "%"},
                 )
     except Exception:
         pass
@@ -860,8 +864,8 @@ def ensure_database_schema():
                 db.session.commit()
         if not {"unlock-ip", "access-report"}.intersection(sys.argv):
             mark_interrupted_operations()
-        for cached in ApiCache.query.filter(or_(ApiCache.key.like("op_audit:%"),
-                                               ApiCache.key.like("deploy_receipts:%"))).yield_per(100):
+        for cached in ApiCache.query.filter(or_(ApiCache.key.startswith("op_audit:", autoescape=True),
+                                               ApiCache.key.startswith("deploy_receipts:", autoescape=True))).yield_per(100):
             try:
                 value = json.loads(cached.payload_json)
                 cleaned = redact_task_tree(value)
@@ -2639,7 +2643,7 @@ def create_vm_template(credential_record, values=None, errors=None):
 
 def page_number(value):
     try:
-        return max(1, int(value or 1))
+        return min(2**31 - 1, max(1, int(value or 1)))
     except (TypeError, ValueError):
         return 1
 
@@ -2859,6 +2863,8 @@ def login():
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         user = User.query.first()
+        if user and passkey_required(user):
+            return render_template("login.html"), 403
         ip_address = login_client_ip()
         account_key = user.username if user is not None and username == user.username else None
         retry_after = login_retry_after(ip_address, account_key)
@@ -3715,6 +3721,16 @@ def manage_vm_ipv6(credential_id):
     return redirect(safe_next_url(url_for("vm_list", credential_id=credential_id)))
 
 
+def authorize_removal(record):
+    if request.form.getlist("expected_subscription") != [record.subscription_id]:
+        abort(409)
+    if not request.is_secure and login_client_ip() not in ("127.0.0.1", "::1"):
+        abort(403)
+    password = request.form.get("admin_password", "")
+    if not password or not reauthenticate(password, request.form.get("otp", "").strip()):
+        abort(app.make_response((render_template("500.html", message="管理员密码或动态码不正确，未提交删除任务。"), 403)))
+
+
 @app.route("/account/<int:credential_id>/vm/delete", methods=["POST"])
 @login_required
 def delete_vm(credential_id):
@@ -3726,6 +3742,7 @@ def delete_vm(credential_id):
     resource_group, _vm_name = validate_vm_target(request.form)
     if function.protected_group(resource_group):
         abort(403)
+    authorize_removal(credential_record)
     log_id = queue_operation(
         credential_record, "删除资源组", resource_group, function.delete_vm,
         (resource_group,),
@@ -3743,10 +3760,9 @@ def operation_logs():
     status = request.args.get("status", "").strip()
     credential_id = request.args.get("credential_id", "").strip()
     keyword = request.args.get("q", "").strip()
-    try:
-        page = max(1, int(request.args.get("page", "1")))
-    except ValueError:
-        page = 1
+    if len(keyword) > 256 or (credential_id and not re.fullmatch(r"[0-9]{1,18}", credential_id)):
+        abort(400)
+    page = page_number(request.args.get("page"))
     selected_page_size = parse_page_size(request.args.get("per_page"), ACCOUNT_PAGE_SIZE)
 
     query = OperationLog.query
@@ -3755,11 +3771,11 @@ def operation_logs():
     if credential_id.isdigit():
         query = query.filter(OperationLog.credential_id == int(credential_id))
     if keyword:
-        pattern = "%{}%".format(keyword)
+        pattern = "%" + escape_like(keyword) + "%"
         query = query.filter(or_(
-            OperationLog.account.ilike(pattern),
-            OperationLog.action.ilike(pattern),
-            OperationLog.target.ilike(pattern),
+            OperationLog.account.ilike(pattern, escape="!"),
+            OperationLog.action.ilike(pattern, escape="!"),
+            OperationLog.target.ilike(pattern, escape="!"),
         ))
     pagination = query.order_by(OperationLog.created_at.desc()).paginate(
         page=page,
@@ -4703,6 +4719,7 @@ def delete_orphan_disk(credential_id):
     disk_name = (request.form.get("disk_name") or "").strip()
     if not RESOURCE_GROUP_PATTERN.fullmatch(resource_group) or not disk_name:
         abort(400)
+    authorize_removal(record)
     queue_operation(
         record,
         "删除孤儿磁盘",
@@ -4722,6 +4739,7 @@ def delete_orphan_ip(credential_id):
     ip_name = (request.form.get("ip_name") or "").strip()
     if not RESOURCE_GROUP_PATTERN.fullmatch(resource_group) or not ip_name:
         abort(400)
+    authorize_removal(record)
     queue_operation(
         record,
         "删除闲置公网 IP",

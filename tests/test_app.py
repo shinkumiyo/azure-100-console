@@ -1703,7 +1703,7 @@ class AppTests(unittest.TestCase):
         self.assertIn('data-confirm-title="停止并释放实例"', payload["html"])
         self.assertIn('data-confirm-title="删除整个资源组"', payload["html"])
         self.assertIn(
-            "将永久删除整个资源组 test-rg，包括其中的其他实例和资源。确定继续？",
+            "整个资源组 test-rg，包括其他实例、磁盘、公网 IP 和未列出的资源。",
             payload["html"],
         )
         self.assertNotIn("data-vm-public-ip=", payload["html"])
@@ -1826,6 +1826,47 @@ class AppTests(unittest.TestCase):
         stale = self.client.post("/vm/create", data=dict(form, credential_id=credential.id, expected_subscription="old"))
         self.assertEqual(stale.status_code, 409)
 
+    def test_bound_passkey_disallows_password_only_login(self):
+        user = app_module.User.query.one()
+        app_module.db.session.add(app_module.SecurityProfile(user_id=user.id, passkey=b"registered"))
+        app_module.db.session.commit()
+        response = self.login()
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn(b'id="login-password"', response.data)
+        self.assertEqual(app_module.AdminSession.query.count(), 0)
+
+    def test_removal_needs_current_subscription_secure_transport_and_password(self):
+        self.login()
+        c = self.add_credential()
+        with patch.object(app_module, "queue_operation") as queue:
+            for kind in ("vm", "disk", "ip"):
+                url = f"/account/{c.id}/{kind}/delete"
+                form = dict(csrf_token=self.csrf_token(), resource_group="lab", admin_password="password",
+                            vm_name="vm", disk_name="disk", ip_name="ip")
+                self.assertEqual(self.client.post(url, data=form).status_code, 409)
+                form["expected_subscription"] = c.subscription_id
+                self.assertEqual(self.client.post(url, data=form, environ_base={"REMOTE_ADDR": "192.0.2.3"},
+                    headers={"X-Forwarded-Proto": "https"}).status_code, 403)
+                form["admin_password"] = "incorrect"
+                self.assertEqual(self.client.post(url, data=form).status_code, 403)
+            queue.assert_not_called()
+
+    def test_literal_log_search_and_cache_prefix(self):
+        self.login()
+        for target in ("unique-match_%!", "unrelated-row"):
+            app_module.db.session.add(app_module.OperationLog(account="demo", action="test",
+                                      target=target, status="成功", created_at=datetime.utcnow()))
+        app_module.db.session.commit()
+        result = self.client.get("/logs", query_string={"q": "_%!"})
+        self.assertIn(b"unique-match", result.data)
+        self.assertNotIn(b"unrelated-row", result.data)
+        self.assertEqual(self.client.get("/logs", query_string={"credential_id": "9"*30}).status_code, 400)
+        for key in ("a_b:1", "axb:1"):
+            app_module._l2_cache_set(key, {"value": "O'Brien"})
+        app_module._l2_cache_delete(prefix="a_b:")
+        self.assertFalse(app_module._l2_cache_get("a_b:1")[1])
+        self.assertTrue(app_module._l2_cache_get("axb:1")[1])
+
     def test_group_delete_names_actual_target(self):
         self.login()
         credential = self.add_credential()
@@ -1837,6 +1878,8 @@ class AppTests(unittest.TestCase):
                     "csrf_token": self.csrf_token(),
                     "resource_group": "test-rg",
                     "vm_name": "test-vm",
+                    "admin_password": "password",
+                    "expected_subscription": credential.subscription_id,
                 },
                 follow_redirects=True,
             )

@@ -23,7 +23,7 @@
       <input type="password" class="form-control" id="factor-password" autocomplete="current-password" required>
       {% endif %}
       {% for method, icon, name, en, detail, desc in [
-          ('passkey','fingerprint','注册 Passkey','Register a passkey','用指纹、人脸或设备 PIN 登录，仍可使用密码。','Sign in with your fingerprint, face or device PIN. Password sign-in remains available.'),
+          ('passkey','fingerprint','注册 Passkey','Register a passkey','绑定后只能用 Passkey 登录。请保留 VPS 访问权限以便重置。','Passkey only. Keep access to the VPS for recovery.'),
           ('totp','phone','绑定验证器 2FA','Set up an authenticator','每次登录都需要密码和验证器生成的 6 位动态码。','Each sign-in requires your password and a six-digit code from your authenticator.')] %}
       <button type="submit" value="{{ method }}" class="setup-option" {% if not passkey_ready %}disabled{% endif %}>
         <i class="bi bi-{{ icon }}" aria-hidden="true"></i>

@@ -59,6 +59,8 @@ Choose **3** and copy the entire URL, including its random path, into your brows
 1. **Admin account.** Change both the initial username and password. The old credentials stop working when you select **Save and continue**.
 2. **Sign-in protection.** Register a passkey or scan the QR code with an authenticator and confirm the code. You can also choose **Skip and open console**. If HTTPS is not configured yet, skip this step and return to Settings → Account security after enabling HTTPS.
 
+**Registering a passkey disables password sign-in.** Check that you can use your passkey before changing devices. For recovery, run `az` on the VPS and choose `4`. This removes enrolled factors and signs out all sessions. Remote deletion of resource groups, unattached disks and unused public IPs requires HTTPS and your admin password. Enter an authenticator code too if enabled.
+
 ## Create your first VM
 
 1. **Connect a subscription.** In account management, sign in using the Microsoft device code flow. If several subscriptions share a name, check the subscription IDs and give each one a distinct label.

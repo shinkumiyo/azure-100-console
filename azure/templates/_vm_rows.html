@@ -118,9 +118,9 @@
                         data-bs-toggle="modal" data-bs-target="#confirm-action-modal"
                         data-confirm-title="删除整个资源组"
                         data-en-data-confirm-body="Permanently delete the ENTIRE resource group {{ vm.resource_group }} on {{ credential.account }}, including other VMs, disks and IPs in it? This cannot be undone. To keep your data, choose Deallocate instead."
-                        data-confirm-body="将永久删除整个资源组 {{ vm.resource_group }}，包括其中的其他实例和资源。确定继续？（会彻底销毁 VM + 系统盘 + 公网 IP，从此停止所有扣费，不可恢复；若只想保留机器与盘数据仅省 CPU 算力费，请点左侧「停机免算力(留盘)」）"
+                        data-confirm-body="将永久删除 {{ credential.account }} 中的整个资源组 {{ vm.resource_group }}，包括其他实例、磁盘、公网 IP 和未列出的资源。只想暂停算力计费请选择停机并释放。"
                         data-en-title="Delete resource group {{ vm.resource_group }} and ALL its resources" data-en-aria-label="Delete resource group {{ vm.resource_group }} and ALL its resources"
-                        title="彻底销毁整个资源组 {{ vm.resource_group }}（删VM+删盘+删IP，停计全部费用，不可恢复）" aria-label="删除资源组 {{ vm.resource_group }}">
+                        title="永久删除资源组 {{ vm.resource_group }} 及全部组内资源" aria-label="删除资源组 {{ vm.resource_group }}">
                     <i class="bi bi-trash3" aria-hidden="true"></i>
                     <span class="vm-action-label" data-en="Delete group">删除资源组</span>
                 </button>

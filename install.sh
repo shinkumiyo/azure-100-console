@@ -55,18 +55,46 @@ lock_release() {
     exec 9>/run/lock/azure-manager-install.lock
     flock -n 9 || die "已有安装或升级任务运行中"
 }
+# Only for non-interactive package tools. Never redirect credentials or entry links here.
+package_step() {
+    local title=$1 started=$SECONDS log status timer='' owner=$BASHPID
+    shift
+    log=$(mktemp /tmp/az100-install.XXXXXXXX)
+    printf '      %s…' "$title"
+    if [[ -t 1 ]]; then
+        (
+            exec 9>&-
+            while sleep 3 && kill -0 "$owner" 2>/dev/null; do
+                printf '\r      %s… %ds' "$title" "$((SECONDS - started))"
+            done
+        ) &
+        timer=$!
+    fi
+    if "$@" >"$log" 2>&1; then status=0; else status=$?; fi
+    if [[ -n $timer ]]; then
+        kill "$timer" 2>/dev/null || :
+        wait "$timer" 2>/dev/null || :
+    fi
+    if ((status)); then
+        printf ' 失败（退出码 %s）。请在本机查看日志 %s\n' "$status" "$log" >&2
+        return "$status"
+    fi
+    printf ' 完成（%ds）\n' "$((SECONDS - started))"
+    rm -f -- "$log"
+}
+
 install_dependencies() {
     [[ -d /run/systemd/system ]] || die '原生部署需要 systemd。其他 Linux 请使用 setup.sh docker。'
     if command -v apt-get >/dev/null; then
-        apt-get update
-        DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl git python3 python3-venv python3-pip util-linux passwd
+        package_step 更新软件包索引 apt-get update
+        DEBIAN_FRONTEND=noninteractive package_step 安装系统依赖 apt-get install -y ca-certificates curl git python3 python3-venv python3-pip util-linux passwd
     elif command -v dnf >/dev/null; then
-        dnf install -y ca-certificates git python3 python3-pip util-linux shadow-utils
+        package_step 安装系统依赖 dnf install -y ca-certificates git python3 python3-pip util-linux shadow-utils
         command -v curl >/dev/null || dnf install -y curl
     elif command -v zypper >/dev/null; then
-        zypper --non-interactive install ca-certificates curl git python3 python3-pip util-linux shadow
+        package_step 安装系统依赖 zypper --non-interactive install ca-certificates curl git python3 python3-pip util-linux shadow
     elif command -v pacman >/dev/null; then
-        pacman -S --needed --noconfirm ca-certificates curl git python python-pip util-linux shadow
+        package_step 安装系统依赖 pacman -S --needed --noconfirm ca-certificates curl git python python-pip util-linux shadow
     else
         die '无法识别系统包管理器。请使用 setup.sh docker。'
     fi
@@ -139,8 +167,8 @@ install_release() {
         chmod -R u=rwX,go=rX "$release/azure"
         echo '[3/5] 创建独立 Python 环境'
         if [[ $runtime == managed ]]; then
-            PIP_ROOT_USER_ACTION=ignore python3 -Im pip install --only-binary=:all: --no-deps --target "$release/tools" 'uv==0.9.18'
-            UV_PYTHON_INSTALL_DIR="$release/python" "$release/tools/bin/uv" venv --no-config \
+            PIP_ROOT_USER_ACTION=ignore package_step 准备运行环境 python3 -Im pip install --only-binary=:all: --no-deps --target "$release/tools" 'uv==0.9.18'
+            UV_PYTHON_INSTALL_DIR="$release/python" package_step 安装独立运行环境 "$release/tools/bin/uv" venv --no-config \
                 --managed-python --python 3.12 --seed --quiet "$release/.venv"
             chmod -R u=rwX,go=rX "$release/python"
         else
@@ -148,8 +176,8 @@ install_release() {
         fi
         runtime="$release/.venv/bin/python"
         echo '[4/5] 下载并安装依赖，首次运行可能需要几分钟'
-        "$release/.venv/bin/pip" install --disable-pip-version-check -r "$release/requirements.txt"
-        "$release/.venv/bin/pip" check
+        package_step 安装面板依赖 "$release/.venv/bin/pip" install --disable-pip-version-check -r "$release/requirements.txt"
+        package_step 检查依赖兼容性 "$release/.venv/bin/pip" check
         (cd "$release" && AZURE_MANAGER_DATABASE_URI=sqlite:///:memory: AZURE_MANAGER_MASTER_KEY="$("$runtime" -Ic 'import secrets;print(secrets.token_urlsafe(48))')" \
             PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=azure .venv/bin/python -c 'import app')
     )

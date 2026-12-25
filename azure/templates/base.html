@@ -140,6 +140,18 @@
             <div class="modal-body">
                 <p class="mb-0 text-body-secondary" id="confirm-action-body"></p>
                 <div id="confirm-action-fields"></div>
+                <fieldset id="removal-check" class="mt-3" hidden disabled>
+                    {% if g.removal_secure %}
+                    <label for="removal-password" class="form-label" data-en="Admin password">管理员密码</label>
+                    <input class="form-control" id="removal-password" type="password" name="admin_password" autocomplete="current-password" required>
+                    {% if g.removal_totp %}
+                    <label for="removal-otp" class="form-label mt-2" data-en="Authenticator code">验证器动态码</label>
+                    <input class="form-control" id="removal-otp" name="otp" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required>
+                    {% endif %}
+                    {% else %}
+                    <div class="text-danger" data-en="Remote deletion requires HTTPS. On the VPS, run az and choose 5.">远程删除需要 HTTPS。请在 VPS 运行 az，选择 5。</div>
+                    {% endif %}
+                </fieldset>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-light border" data-bs-dismiss="modal">取消</button>
@@ -226,7 +238,7 @@
                             卸载并删除公网 IPv4（每月省 $3.65 · 转纯 IPv6）
                             <span class="badge text-bg-secondary ms-1 d-none" id="ipv6-no-v4-badge">无公网 IPv4</span>
                         </span>
-                        <div class="text-body-secondary mt-1">仅移除公网 IPv4 资源（保留私网 IPv4 符合 Azure 网卡规范）。操作后原有 IPv4 外网连接将断开，建议先确认 IPv6 或 Cloudflare Tunnel 可用。</div>
+                        <div class="text-body-secondary mt-1" data-en="Removing the public IPv4 disconnects active IPv4 sessions. Test sign-in over IPv6 first.">移除公网 IPv4 后，现有的公网 IPv4 连接将断开。请先确认能通过 IPv6 登录。</div>
                     </label>
                 </div>
                 <div class="border border-info-subtle rounded-3 p-2 mt-3 bg-info bg-opacity-10 small">
@@ -274,7 +286,7 @@ printf "nameserver 2606:4700:4700::1111\nnameserver 2001:4860:4860::8888\n" &gt;
 
 <script src="{{ url_for('static', filename='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
 <script src="{{ url_for('static', filename='locale.js') }}?v=flow5"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=flow5"></script>
+<script src="{{ url_for('static', filename='app.js') }}?v=guard6"></script>
 {% if request.endpoint in ('login','system_settings','first_security') %}<script src="{{ url_for('static',filename='admin-security.js') }}?v=enroll1"></script>{% endif %}
 {% if request.endpoint == 'system_settings' %}<script src="{{ url_for('static',filename='migration.js') }}"></script>{% endif %}
 {% block scripts %}{% endblock %}

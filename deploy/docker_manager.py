@@ -169,7 +169,9 @@ def ready(host="", tls=False):
 def build(src, rev):
     require(re.fullmatch("[0-9a-f]{40}", rev), "请输入完整的 40 位提交号")
     image = "az100-local:" + rev
-    docker("build", "--label", LABEL + "=" + NAME, "-t", image, src)
+    print("正在构建面板镜像 " + rev[:10] + "，首次下载依赖可能需要几分钟…", flush=True)
+    docker("build", "--quiet", "--label", LABEL + "=" + NAME, "-t", image, src, capture=True)
+    print("面板镜像构建完成。", flush=True)
     return docker("image", "inspect", "--format", "{{.Id}}", image, capture=True).strip()
 
 

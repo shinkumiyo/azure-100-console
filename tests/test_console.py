@@ -8,6 +8,17 @@ from deploy import console, caddy_manager
 
 
 class MenuTests(unittest.TestCase):
+    def test_menu_shows_access_and_precise_actions_without_terminal_codes(self):
+        from io import StringIO
+        with patch("sys.stdout", new_callable=StringIO) as stdout:
+            console.draw_menu(True, "abcd", True, "", True)
+        result = stdout.getvalue()
+        for i in range(9):
+            self.assertEqual(result.count(f"[{i}]"), 1)
+        for label in ("公网 HTTP", "检查并升级面板", "重置密码并清除验证方式", "完整卸载"):
+            self.assertIn(label, result)
+        self.assertNotIn("\033", result)
+
     def test_access_retries_until_explicit_return(self):
         apply = Mock(side_effect=[ValueError("Invalid"), None])
         with patch.object(console.sys.stdin, "isatty", return_value=True), \

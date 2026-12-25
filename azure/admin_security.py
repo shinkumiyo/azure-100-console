@@ -17,7 +17,7 @@ import qrcode.image.svg
 from fido2.server import Fido2Server
 from fido2.webauthn import (AttestedCredentialData, PublicKeyCredentialRpEntity,
                             PublicKeyCredentialUserEntity, UserVerificationRequirement)
-from flask import abort, jsonify, redirect, render_template, request, session, url_for
+from flask import abort, g, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
 
@@ -79,6 +79,11 @@ def install(panel):
     def mode(user):
         p = profile(user)
         return "totp" if p and p.otp else "passkey" if p and p.passkey else "none"
+
+    def passkey_required(user):
+        return mode(user) == "passkey"
+
+    panel.passkey_required = passkey_required
 
     def verify_totp(user, code):
         p = profile(user)
@@ -144,6 +149,8 @@ def install(panel):
             return
         if current_user.is_authenticated:
             p = profile(current_user)
+            g.removal_totp = bool(p and p.otp)
+            g.removal_secure = request.is_secure or panel.login_client_ip() in ("127.0.0.1", "::1")
             if p and p.must_change:
                 if request.is_json or request.headers.get("X-CSRFToken"):
                     return jsonify(error="请先修改临时密码"), 403

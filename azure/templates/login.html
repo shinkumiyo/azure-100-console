@@ -13,6 +13,7 @@
         <h1 class="app-page-title">登录</h1>
         {% endif %}
     </div>
+    {% if auth_mode != "passkey" %}
     <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="mb-3">
@@ -38,12 +39,15 @@
             {% if initial_login %}<span data-en="Start setup">开始设置</span>{% else %}登录{% endif %}
         </button>
     </form>
-    {% if auth_mode == 'passkey' and passkey_ready %}
+    {% elif passkey_ready %}
+    <p class="small" data-en="Password sign-in is off. Use your registered passkey.">已关闭密码登录，请使用已绑定的 Passkey。</p>
     <button type="button" class="btn btn-outline-primary w-100 mt-3" id="passkey-login">使用 Passkey 登录</button>
     <div id="factor-status" class="small mt-2" role="status"></div>
+    {% else %}
+    <p data-en="Use the configured HTTPS domain to sign in with your passkey.">请从已配置的 HTTPS 域名使用 Passkey 登录。</p>
     {% endif %}
     <details class="mt-4 small border-top pt-3">
-        <summary class="fw-semibold text-primary">忘记密码？</summary>
+        <summary class="fw-semibold text-primary" data-en="Lost access?">无法登录？</summary>
         <p class="mt-2 mb-1"><span>在 VPS 终端输入</span> <code>az</code> <span data-en="and choose 4 to reset the admin password. Enter Y to confirm.">并选择 4「重置管理员密码」，输入 Y 确认。</span></p>
         <p class="text-body-secondary mb-0">终端会显示临时密码。重置会注销所有会话，清除登录限制、Passkey 和验证器绑定。</p>
     </details>

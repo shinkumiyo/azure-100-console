@@ -40,10 +40,13 @@ def select(src, current):
             (src / "install.sh").read_bytes()).hexdigest() != checksum:
         raise RuntimeError("版本校验失败，已取消升级。")
     summary = git(src, "log", "-1", "--format=%cs  %s")
-    print("当前版本", current[:10] or "旧版", " → ", rev[:10])
-    print("更新内容", "".join(c for c in summary if c.isprintable())[:180])
-    print("升级会短暂停服。请等待任务结束。如需备份，请先在网页的系统设置中下载加密 RAR。")
-    return rev if input("  1  升级面板     0  取消  [0] > ").strip() == "1" else None
+    print("\n  升级面板   ·   安装脚本校验通过")
+    print("  当前版本   " + (current[:10] or "未知"))
+    print("  目标版本   " + rev[:10])
+    print("  发布摘要   " + "".join(c for c in summary if c.isprintable())[:180])
+    print("\n  升级会短暂停服，请等当前任务结束。")
+    print("  如需备份，请先到网页「系统设置」下载加密备份。")
+    return rev if input("\n  [1] 开始升级    [0] 返回（默认） › ").strip() == "1" else None
 
 
 def update(directory, apply):
@@ -54,7 +57,7 @@ def update(directory, apply):
         try:
             rev = select(src, current)
         except (OSError, subprocess.SubprocessError) as exc:
-            raise RuntimeError("未能下载或验证版本，当前面板未更改。私有仓库需要 Git 读取权限，也可下载 main 分支 ZIP，解压后运行 sh setup.sh local upgrade。") from exc
+            raise RuntimeError("未能下载或校验版本，当前面板未更改。请检查服务器到 GitHub 的网络连接后重试。") from exc
         if rev:
             apply(src, rev)
 
