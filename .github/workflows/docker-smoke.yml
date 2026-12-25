@@ -18,6 +18,34 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --no-cache-dir -r requirements-base.txt
       - run: python -m unittest tests.test_sql_policy tests.test_security_hardening -v
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check JS syntax
+        run: |
+          for f in azure/static/*.js; do
+            node --check "$f"
+          done
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --no-cache-dir pip-audit
+      - run: pip-audit -r requirements-base.txt
   native:
     runs-on: ubuntu-latest
     timeout-minutes: 15

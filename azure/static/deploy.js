@@ -1882,84 +1882,41 @@ document.addEventListener("DOMContentLoaded", function () {
                 reveal.textContent = "验证后查看";
                 reveal.addEventListener("click", async () => {
                     const mode = form.dataset.authMode || "none";
-                    if (mode === "passkey" && window.AzureSecurity) {
-                        reveal.disabled = true;
-                        try {
-                            const subId = form.elements.expected_subscription ? form.elements.expected_subscription.value : "";
-                            const token = await window.AzureSecurity.promptAuth({
-                                action: "view_receipt",
-                                credential_id: Number(form.dataset.credentialId || 0),
-                                subscription_id: subId,
-                                resource: "receipt:" + r.log_id,
-                                params: { subscription_id: subId },
-                                mode: "passkey",
-                                needPassword: false,
-                                needOtp: false
-                            });
-                            const data = new FormData();
-                            data.set("expected_subscription", subId);
-                            data.set("grant_token", token);
-                            const response = await fetch("/account/" + form.dataset.credentialId + "/receipt/" + r.log_id + "/password", {
-                                method: "POST", headers: { "X-CSRFToken": csrfHeader, "Accept": "application/json" }, body: data
-                            });
-                            const result = await readPanelJson(response);
-                            if (!response.ok || !result.password) throw new Error(result.error || "凭条不可用");
-                            const copy = makeCopyBtn("复制密码", result.password);
-                            pwVal.textContent = result.password;
-                            reveal.replaceWith(copy);
-                            setTimeout(() => {
-                                pwVal.textContent = "已加密保存";
-                                copy.replaceWith(reveal);
-                            }, 30000);
-                        } catch (error) {
-                            if (previewEl) previewEl.textContent = error.message || "验证未完成";
-                        } finally {
-                            reveal.disabled = false;
-                        }
-                        return;
+                    if (!window.AzureSecurity) return;
+                    reveal.disabled = true;
+                    try {
+                        const subId = form.elements.expected_subscription ? form.elements.expected_subscription.value : "";
+                        const token = await window.AzureSecurity.promptAuth({
+                            action: "view_receipt",
+                            credential_id: Number(form.dataset.credentialId || 0),
+                            subscription_id: subId,
+                            resource: "receipt:" + r.log_id,
+                            params: { subscription_id: subId },
+                            mode,
+                            needPassword: mode !== "passkey",
+                            needOtp: mode === "totp"
+                        });
+                        const data = new FormData();
+                        data.set("expected_subscription", subId);
+                        data.set("grant_token", token);
+                        const response = await fetch("/account/" + form.dataset.credentialId + "/receipt/" + r.log_id + "/password", {
+                            method: "POST", headers: { "X-CSRFToken": csrfHeader, "Accept": "application/json" }, body: data
+                        });
+                        if (response.status === 429) throw new Error("验证次数过多，已锁定");
+                        const result = await readPanelJson(response);
+                        if (!response.ok || !result.password) throw new Error(result.error || "凭条不可用");
+                        const copy = makeCopyBtn("复制密码", result.password);
+                        pwVal.textContent = result.password;
+                        reveal.replaceWith(copy);
+                        setTimeout(() => {
+                            pwVal.textContent = "已加密保存";
+                            copy.replaceWith(reveal);
+                        }, 30000);
+                    } catch (error) {
+                        if (previewEl && error?.message !== "已取消验证") previewEl.textContent = error.message || "验证未完成";
+                    } finally {
+                        reveal.disabled = false;
                     }
-                    const dialog = document.createElement("dialog");
-                    dialog.className = "auth-panel border-0";
-                    dialog.innerHTML = '<form><h2 class="h6">验证管理员身份</h2>' +
-                        '<input class="form-control my-2" type="password" name="password" placeholder="管理员密码" required autocomplete="current-password">' +
-                        (mode === "totp"
-                            ? '<input class="form-control mb-2" name="otp" inputmode="numeric" pattern="[0-9]{6}" required autocomplete="one-time-code" placeholder="6 位验证器动态码">'
-                            : '') +
-                        '<p role="status"></p><button class="btn btn-primary">查看 30 秒</button> ' +
-                        '<button type="button" class="btn btn-light">取消</button></form>';
-                    document.body.append(dialog);
-                    dialog.addEventListener("close", () => dialog.remove());
-                    dialog.querySelector("button[type=button]").onclick = () => dialog.close();
-                    dialog.querySelector("form").onsubmit = async event => {
-                        event.preventDefault();
-                        const data = new FormData(event.target);
-                        event.target.reset();
-                        data.set("expected_subscription", form.elements.expected_subscription.value);
-                        const submit = dialog.querySelector("button");
-                        submit.disabled = true;
-                        try {
-                            const response = await fetch("/account/" + form.dataset.credentialId + "/receipt/" + r.log_id + "/password", {
-                                method: "POST", headers: {"X-CSRFToken": csrfHeader, "Accept": "application/json"}, body: data
-                            });
-                            if (response.status === 429) throw new Error("验证次数过多，已锁定");
-                            const result = await readPanelJson(response);
-                            if (!response.ok || !result.password) throw new Error(result.error || "凭条不可用");
-                            if (!dialog.open) return;
-                            dialog.close();
-                            const copy = makeCopyBtn("复制密码", result.password);
-                            pwVal.textContent = result.password;
-                            reveal.replaceWith(copy);
-                            setTimeout(() => {
-                                pwVal.textContent = "已加密保存";
-                                copy.replaceWith(reveal);
-                            }, 30000);
-                        } catch (error) {
-                            dialog.querySelector("p").textContent = error.message;
-                        } finally {
-                            submit.disabled = false;
-                        }
-                    };
-                    dialog.showModal();
                 });
                 pwBox.append(pwVal, reveal);
             }

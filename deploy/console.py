@@ -45,7 +45,7 @@ def show(path):
     base = cfg.get("AZURE_MANAGER_ORIGIN")
     if not base:
         if cfg.get("AZURE_MANAGER_BIND") != "0.0.0.0:7777":
-            print("仅限本机访问。选择 5 配置 HTTPS，或选择 5 → 3 开启公网 HTTP。")
+            print("仅限本机监听（127.0.0.1:7777）。请先选 5 配置 HTTPS（或 5 → 3 开启公网 HTTP），再按 3 查看可访问的安全入口。")
             if sys.stdin.isatty():
                 return
             base = "http://127.0.0.1:7777"
@@ -100,9 +100,11 @@ def access(first=False):
         return False
     if choice not in ("1", "2"):
         raise ValueError("请选择 0 到 3")
-    print("更换域名前请先解绑 Passkey。请确保域名已解析，TCP 80、443 可用。")
     if choice == "2":
+        print("更换域名前请先解绑 Passkey。请确认域名已解析到本机，并由现有反向代理监听 80 / 443。")
         print("请先在本机代理配置 HTTPS → http://127.0.0.1:7777，保留 Host 并覆盖 X-Forwarded-Proto 和 X-Forwarded-For。")
+    else:
+        print("更换域名前请先解绑 Passkey。请确保域名已解析，TCP 80、443 可用。")
     host = input("  面板域名（0 返回） > ").strip()
     return (choice, host) if host not in ("", "0") else False
 
@@ -114,12 +116,15 @@ def access_menu(first, path, apply):
             choice = access(first)
             if choice is None:
                 return
-            if choice:
-                apply(*choice)
-                if not first:
-                    show(path)
-            else:
+            if choice is False:
+                if sys.stdin.isatty():
+                    print("已返回上一级。")
+                    continue
                 print("已取消，访问方式未更改。")
+                return
+            apply(*choice)
+            if not first:
+                show(path)
         except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
             if not interactive:
                 raise

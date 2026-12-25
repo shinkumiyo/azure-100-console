@@ -291,7 +291,17 @@ case "$1" in
            lock_release
            "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" rotate
            show_link
+       elif [[ $2 == 6 ]]; then cli security-policy --mode readonly
+       elif [[ $2 == 7 ]]; then cli security-policy --mode standard
+       elif [[ $2 == 8 ]]; then cli security-policy --clear-ip-whitelist
        else cli access-report "$2"; fi ;;
+    executor-setup) require_install
+       id azure-exec >/dev/null 2>&1 || useradd --system --home-dir /var/lib/azure-exec --create-home --shell /usr/sbin/nologin azure-exec
+       install -d -m 700 -o azure-exec -g azure-exec /var/lib/azure-exec
+       [[ -f /etc/azure-executor.env ]] || { install -m 600 -o root -g root /dev/null /etc/azure-executor.env; }
+       install -m 644 "$root/current/azure-executor.service" /etc/systemd/system/azure-executor.service
+       systemctl daemon-reload
+       echo '已准备隔离执行服务 azure-executor.service（低权限用户 azure-exec）。请按 docs/executor-isolation.md 配置分库与 socket 后启用。' ;;
     7) require_install
        read -rp '请确认没有正在执行的任务。重启面板？[y/N] ' answer
        [[ $answer == [yY] ]] || exit 0
