@@ -138,9 +138,10 @@ def panel(image):
                   capture=True).strip()
 
 
-def cli(image, *args):
-    docker("run", "--rm", "--log-driver", "none", "--network", "none", "--env-file", ENV,
-           "-v", str(STATE) + ":/root/azure:z", image, "flask", "--app", "app", *args)
+def cli(image, *args, capture=False):
+    return docker("run", "--rm", "--log-driver", "none", "--network", "none", "--env-file", ENV,
+                  "-v", str(STATE) + ":/root/azure:z", image, "flask", "--app", "app", *args,
+                  capture=capture)
 
 
 def ready(host="", tls=False):
@@ -201,7 +202,7 @@ def install(src, rev):
     STATE.mkdir(mode=0o700)
     save_config(secrets.token_urlsafe(32))
     try:
-        cli(image, "bootstrap-admin")
+        first_login = cli(image, "bootstrap-admin", capture=True)
         panel(image)
         ready()
         install_menu(src, rev)
@@ -213,12 +214,18 @@ def install(src, rev):
         HOME.rename(failed)
         print("初始化失败，保留诊断数据：", failed)
         raise
-    print("重新登录 SSH 后运行 az，当前终端可使用 /usr/local/sbin/az100")
     try:
         setup_access(first=True)
-    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError, EOFError) as exc:
         print("面板已安装，访问方式设置失败。", exc)
-    show()
+    print("\n  Azure 100 Console  ·  Docker 部署完成")
+    print("管理菜单  /usr/local/sbin/az100  ·  重新登录后输入 az")
+    try:
+        show()
+    except (OSError, ValueError, EOFError):
+        print("未能显示入口，请在管理菜单选择 3 查看。", file=sys.stderr)
+    print("\n  首次登录  ·  请保存以下信息，临时密码仅显示一次")
+    print(first_login.rstrip(), flush=True)
 
 
 def retire(role):

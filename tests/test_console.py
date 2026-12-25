@@ -8,6 +8,16 @@ from deploy import console, caddy_manager
 
 
 class MenuTests(unittest.TestCase):
+    def test_narrow_terminal_stacks_actions_and_never_prints_a_secret_entry(self):
+        import io
+        import os
+        with patch("sys.stdout", new_callable=io.StringIO) as out, patch.object(
+                console.shutil, "get_terminal_size", return_value=os.terminal_size((40, 24))):
+            console.draw_menu(False, "1234567890", True, "https://panel.example.org", False)
+        lines = out.getvalue().splitlines()
+        self.assertTrue(all(console.cells(line) <= 40 for line in lines))
+        self.assertEqual(len([line for line in lines if "[" in line]), 9)
+
     def test_menu_shows_access_and_precise_actions_without_terminal_codes(self):
         from io import StringIO
         with patch("sys.stdout", new_callable=StringIO) as stdout:

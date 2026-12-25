@@ -5,7 +5,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 repo=shinkumiyo/azure-100-console
 rev=fc1402e96c7184e059c9bea3d6f4255f586c7073
-checksum=d0c3c311f4182547bd7a052e6a9cda7ae54f99058c74484a54efee15765d8f9f
+checksum=f47645dd80f4d2c77104aa65feeb1dac45b403782b90d615068223c361432eb4
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }

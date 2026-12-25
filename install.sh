@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run as root. Only install a reviewed local tree or a pinned GitHub commit.
+set +x
 set -Eeuo pipefail
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -154,6 +155,7 @@ install_release() {
         umask 022
         chmod 755 "$release"
         install -m 0644 "$src/deploy/caddy_manager.py" "$src/deploy/console.py" "$src/deploy/upgrade.py" "$release/"
+        install -m 0644 "$src/deploy/azure-executor.service" "$release/azure-executor.service"
         if [[ ${AZ100_LOCAL_REV:-} =~ ^[0-9a-f]{40}$ ]]; then
             printf '%s\n' "$AZ100_LOCAL_REV" > "$release/REVISION"
         elif [[ -d "$src/.git" ]]; then
@@ -201,11 +203,15 @@ install_release() {
     install -m 0644 "$src/deploy/az100-menu.sh" /etc/profile.d/az100-menu.sh
     echo '[5/5] 启动面板并检查安全入口'
     systemctl daemon-reload
-    if [[ $action == 1 ]]; then cli bootstrap-admin; fi
+    # Create the account before starting the service. Keep the one-time output in memory.
+    local first_login
+    if [[ $action == 1 ]]; then
+        first_login=$(cli bootstrap-admin)
+    fi
     systemctl enable --now "$unit"
     if ! health; then
         if [[ $action == 2 ]]; then rollback_release; fi
-        die '启动失败，请运行 journalctl -u azure-manager 查看日志。'
+        die '启动失败，请运行 journalctl -u azure-manager 查看日志。修复后用 /usr/local/sbin/az100 4 重置临时密码。'
     fi
     trap - ERR
     if [[ $action == 2 ]]; then
@@ -217,8 +223,11 @@ install_release() {
             echo '面板已安装，HTTPS 配置未完成。' >&2
         fi
     fi
-    show_link
-    echo '安装完成。当前终端输入 /usr/local/sbin/az100 打开菜单，重新登录后可直接输入 az。'
+    printf '\n  Azure 100 Console  ·  原生部署完成\n'
+    echo '管理菜单  /usr/local/sbin/az100  ·  重新登录后输入 az'
+    show_link || echo '未能显示入口，请在管理菜单选择 3 查看。' >&2
+    printf '\n  首次登录  ·  请保存以下信息，临时密码仅显示一次\n%s\n' "$first_login"
+    unset first_login
 }
 uninstall_panel() {
     lock_release

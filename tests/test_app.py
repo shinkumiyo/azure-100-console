@@ -1487,6 +1487,7 @@ class AppTests(unittest.TestCase):
         form_data = {
             "csrf_token": self.csrf_token(),
             "admin_password": "password",
+            "expected_subscription": credential.subscription_id,
             "tag": "batch",
             "location": "japaneast",
             "size": "Standard_B1s",
@@ -1609,7 +1610,8 @@ class AppTests(unittest.TestCase):
                 (),
             )
 
-        operation_log = app_module.OperationLog.query.get(operation_log_id)
+        # run_operation commits in a separate Flask application context.
+        app_module.db.session.refresh(operation_log)
         self.assertEqual(operation_log.status, "成功")
         self.assertEqual(operation_log.detail, "VM 已创建，登录信息请查看凭条")
         self.assertIsNotNone(operation_log.finished_at)
@@ -1642,7 +1644,7 @@ class AppTests(unittest.TestCase):
                 (),
             )
 
-        operation_log = app_module.OperationLog.query.get(operation_log_id)
+        app_module.db.session.refresh(operation_log)
         self.assertEqual(operation_log.status, "失败")
         self.assertEqual(operation_log.detail, internal_detail)
         self.assertIsNotNone(operation_log.finished_at)
@@ -1719,6 +1721,7 @@ class AppTests(unittest.TestCase):
             response = self.client.post(
                 "/account/{}/vm/change-ip".format(credential.id),
                 data={
+                    "expected_subscription": credential.subscription_id,
                     "csrf_token": self.csrf_token(),
                     "resource_group": "test-rg",
                     "vm_name": "test-vm",
@@ -1818,7 +1821,8 @@ class AppTests(unittest.TestCase):
     def test_power_actions_track_the_submitted_job(self):
         self.login()
         credential = self.add_credential()
-        form = dict(csrf_token=self.csrf_token(), resource_group="lab", vm_name="demo")
+        form = dict(csrf_token=self.csrf_token(), resource_group="lab", vm_name="demo",
+                    expected_subscription=credential.subscription_id)
         with patch.object(app_module, "queue_operation", return_value=42):
             for action in ("start", "stop"):
                 result = self.client.post(f"/account/{credential.id}/vm/{action}", data=form)

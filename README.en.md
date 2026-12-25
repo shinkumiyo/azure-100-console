@@ -41,7 +41,7 @@ The installer uses your existing Docker Engine or tries to install and start one
 
 ## Open the dashboard
 
-Save the **temporary username and password** printed during installation. Choose how you want to connect.
+Choose how you want to connect first. When deployment finishes, the terminal shows the access details, **admin username and temporary password** together. Save the password now. It appears only once.
 
 | Your setup | Choose | Next step |
 | --- | --- | --- |
@@ -62,6 +62,10 @@ Choose **3** and copy the entire URL, including its random path, into your brows
 **Registering a passkey disables password sign-in.** Check that you can use your passkey before changing devices. For recovery, run `az` on the VPS and choose `4`. This removes enrolled factors and signs out all sessions. Remote deletion of resource groups, unattached disks and unused public IPs requires HTTPS and your admin password. Enter an authenticator code too if enabled.
 
 ## Create your first VM
+
+When you submit, confirm with your admin password, your authenticator code or your passkey, depending on how you sign in. Cancelling creates no VMs and does not count as a failed sign-in.
+
+Under **Settings → Security Center**, strict mode also requires confirmation for power and network changes. Read-only mode pauses new cloud changes. Tasks already submitted continue to run. On the VPS, use `az` and select **6 → 6** to freeze writes or **6 → 7** to return to standard mode.
 
 1. **Connect a subscription.** In account management, sign in using the Microsoft device code flow. If several subscriptions share a name, check the subscription IDs and give each one a distinct label.
 2. **Sync existing resources.** In the fleet view, sync the subscription you just added. The console normally reads cached data. After a change in the Azure portal, refresh only the affected subscription.

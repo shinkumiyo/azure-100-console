@@ -671,7 +671,7 @@ class AzureAuthAndFleetTests(unittest.TestCase):
         with patch.object(app_module, "queue_operation", return_value=42):
             res_ok = self.client.post(
                 f"/account/{cred.id}/vm/start",
-                data={"csrf_token": token, "resource_group": "rg1", "vm_name": "vm1", "next": "/fleet"},
+                data={"csrf_token": token, "resource_group": "rg1", "vm_name": "vm1", "next": "/fleet", "expected_subscription": cred.subscription_id},
             )
             self.assertEqual(res_ok.headers["Location"], f"/fleet#fleet-sub-{cred.id}")
             with self.client.session_transaction() as state:
@@ -679,7 +679,7 @@ class AzureAuthAndFleetTests(unittest.TestCase):
 
             res_bad = self.client.post(
                 f"/account/{cred.id}/vm/start",
-                data={"csrf_token": token, "resource_group": "rg1", "vm_name": "vm1", "next": "//evil.example"},
+                data={"csrf_token": token, "resource_group": "rg1", "vm_name": "vm1", "next": "//evil.example", "expected_subscription": cred.subscription_id},
             )
             self.assertNotEqual(res_bad.headers["Location"], "//evil.example")
 
@@ -797,7 +797,7 @@ class AzureAuthAndFleetTests(unittest.TestCase):
         with patch.object(app_module, "queue_operation") as q_op:
             nsg_post = self.client.post(
                 f"/account/{c_nsg.id}/vm/nsg",
-                data={"csrf_token": nsg_tok, "resource_group": "rg1", "vm_name": "vm1", "nsg_mode": "custom", "nsg_ports": "22,80,443"},
+                data={"csrf_token": nsg_tok, "resource_group": "rg1", "vm_name": "vm1", "nsg_mode": "custom", "nsg_ports": "22,80,443", "expected_subscription": c_nsg.subscription_id},
             )
             self.assertEqual(nsg_post.status_code, 302)
             q_op.assert_called_once()
@@ -1203,6 +1203,7 @@ class AzureAuthAndFleetTests(unittest.TestCase):
                 data={
                     "csrf_token": token,
                     "admin_password": "password",
+                    "expected_subscription": cred.subscription_id,
                     "tag": "receipt-vm",
                     "location": "japaneast",
                     "size": "Standard_B2ats_v2",
@@ -2096,6 +2097,7 @@ class AzureAuthAndFleetTests(unittest.TestCase):
                 data={
                     "csrf_token": token,
                     "admin_password": "password",
+                    "expected_subscription": "sub-live-receipt",
                     "tag": "live-ip-vm",
                     "location": "eastus",
                     "size": "Standard_B2ats_v2",

@@ -13,7 +13,7 @@
     {% endif %}
     <title>{% block title %}Azure 100 Console{% endblock %}</title>
 </head>
-<body>
+<body data-policy="{{ security_policy.mode if security_policy else 'standard' }}" data-factor="{{ g.removal_auth_mode or 'none' }}">
 {% if not request.is_secure %}
 <div class="http-warning" role="alert">
     <button type="button" class="http-warning-toggle" aria-expanded="true" aria-controls="http-advice">
@@ -297,9 +297,9 @@ printf "nameserver 2606:4700:4700::1111\nnameserver 2001:4860:4860::8888\n" &gt;
 
 <script src="{{ url_for('static', filename='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
 <script src="{{ url_for('static', filename='locale.js') }}?v=flow5"></script>
-<script src="{{ url_for('static', filename='app.js') }}?v=guard6"></script>
-<script src="{{ url_for('static', filename='security-auth.js') }}?v=p0_1"></script>
-{% if request.endpoint in ('login','system_settings','first_security') %}<script src="{{ url_for('static',filename='admin-security.js') }}?v=enroll2"></script>{% endif %}
+<script src="{{ url_for('static', filename='app.js') }}?v=guard7"></script>
+<script src="{{ url_for('static', filename='security-auth.js') }}?v=auth3"></script>
+{% if request.endpoint in ('login','system_settings','first_security') %}<script src="{{ url_for('static',filename='admin-security.js') }}?v=enroll3"></script>{% endif %}
 {% if request.endpoint == 'system_settings' %}<script src="{{ url_for('static',filename='migration.js') }}"></script>{% endif %}
 {% block scripts %}{% endblock %}
 </body>

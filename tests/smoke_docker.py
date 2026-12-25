@@ -1,6 +1,6 @@
 """Destructive integration test. Run only on a disposable GitHub-hosted runner."""
 import os
-from live_panel import verify, capture
+from live_panel import verify, verify_install_summary, capture
 from pathlib import Path
 import subprocess
 import sys
@@ -21,6 +21,7 @@ def check():
     output = capture(sys.executable, "-I", "deploy/docker_manager.py", "install", rev)
     print("PASS checked-out installer, image build, bootstrap, private entry")
     entry = dm.config()["AZURE_MANAGER_ENTRY"]
+    verify_install_summary(output, entry)
     verify(output, entry)
     subprocess.run([dm.MENU, "6", "192.0.2.10"], check=True)
     reset = capture(dm.MENU, "4", answer="Y\n")

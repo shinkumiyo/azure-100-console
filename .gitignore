@@ -20,6 +20,7 @@ panel-backups/
 backups/
 azure-manager.env
 .master-key
+.master-key.*
 .entry
 __pycache__/
 *.py[cod]

@@ -1891,6 +1891,7 @@ document.addEventListener("DOMContentLoaded", function () {
                             credential_id: Number(form.dataset.credentialId || 0),
                             subscription_id: subId,
                             resource: "receipt:" + r.log_id,
+                            summary: (document.documentElement.lang === "en" ? "View password · " : "查看实例密码 · ") + r.name,
                             params: { subscription_id: subId },
                             mode,
                             needPassword: mode !== "passkey",
@@ -2181,11 +2182,12 @@ document.addEventListener("DOMContentLoaded", function () {
                     subscription_id: subId,
                     resource: "vm_create",
                     params: grantParams,
+                    summary: [grantParams.names?.join(", "), grantParams.location, grantParams.size].filter(Boolean).join(" · "),
                     mode,
                     needPassword: mode === "none",
                     needOtp: mode === "totp"
                 });
-                formData = new FormData(form);
+                // Keep the exact request the administrator just approved.
                 formData.set("grant_token", token);
                 res = await fetch(form.action, {
                     method: "POST",
@@ -2207,8 +2209,16 @@ document.addEventListener("DOMContentLoaded", function () {
                 return;
             }
             playMonzoChime();
+            if (!data.receipts?.length && data.logs_url) {
+                window.location.assign(data.logs_url);
+                return;
+            }
             renderBankReceipts(data.receipts || [], data.logs_url, data.vms_url, { animatePrint: true });
         } catch (err) {
+            if (err.name === "AbortError") {
+                previewEl.textContent = document.documentElement.lang === "en" ? "Cancelled. No VM was submitted." : "已取消，未提交开机任务。";
+                return;
+            }
             previewEl.textContent = "提交请求异常：" + (err && err.message ? err.message : "网络错误");
             previewEl.classList.add("quote-danger");
         } finally {

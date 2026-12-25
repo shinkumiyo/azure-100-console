@@ -12,6 +12,13 @@ def capture(*args, answer=""):
     return subprocess.run(args, input=answer, capture_output=True, text=True, check=True).stdout
 
 
+def verify_install_summary(output, entry):
+    # Never include credentials or the access URL in assertion messages.
+    assert output.count("管理员：") == output.count("临时密码：") == 1
+    assert 0 <= output.index("部署完成") < output.index(entry) < output.index("管理员：") < output.index("临时密码：")
+    assert output.rstrip().endswith("首次登录必须修改用户名和密码。")
+
+
 def verify(output, entry, existing=None):
     client = build_opener(ProxyHandler({}), HTTPCookieProcessor(http.cookiejar.CookieJar()))
     base = "http://127.0.0.1:7777/"

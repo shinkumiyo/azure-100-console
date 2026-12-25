@@ -98,10 +98,16 @@
         const button = e.submitter;
         run(button, async () => {
             clearSetup();
-            const password = el("factor-password").value;
+            const password = el("factor-password")?.value || "";
             const code = el("factor-current")?.value;
             e.target.reset();
-            const result = await post(button.value, {password, code});
+            const fields = {password, code};
+            if (button.value === "disable" && document.body.dataset.factor === "passkey") {
+                fields.grant_token = await window.AzureSecurity.requestGrant({
+                    action: "change_security", resource: "factor:disable", mode: "passkey"
+                });
+            }
+            const result = await post(button.value, fields);
             if (button.value === "totp") {
                 el("otp-qr").src = result.qr;
                 el("otp-key").textContent = result.secret;

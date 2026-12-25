@@ -116,7 +116,13 @@ def _validate_request(req):
         vm_name = str(params.get("vm_name") or "").strip()
         if not vm_name or len(vm_name) > 64 or "/" in vm_name or "\\" in vm_name:
             raise ExecutorError("Invalid vm_name", 400)
+    if op in ("vm_start", "vm_stop", "vm_change_ip", "vm_nsg", "vm_ipv6"):
+        if params.get("operation") != op:
+            raise ExecutorError("Operation mismatch", 409)
     if op == "vm_create":
+        custom = params.get("custom", "")
+        if not isinstance(custom, str) or params.get("custom_sha256") != hashlib.sha256(custom.encode()).hexdigest():
+            raise ExecutorError("Deployment script mismatch", 409)
         loc = str(params.get("location") or "").strip().lower()
         size = str(params.get("size") or "").strip()
         if not LOC_RE.fullmatch(loc) or not SIZE_RE.fullmatch(size):
@@ -132,7 +138,9 @@ def _validate_request(req):
             raise ExecutorError("Invalid ipv6 mode", 400)
     return {
         "op": op,
-        "action": OP_TO_ACTION[op],
+        "action": ("open_ports" if op == "vm_nsg" and str(params.get("nsg_mode")).strip().lower() == "all"
+                   else OP_TO_ACTION[op]),
+        "session_digest": str(req.get("session_digest") or ""),
         "user_id": user_id,
         "credential_id": credential_id,
         "subscription_id": sub_id,
@@ -241,16 +249,22 @@ def verify_and_consume_sqlite(db_path, req, now=None, executor_db_path=None):
                 (digest,),
             ).fetchone():
                 raise ExecutorError("Grant already consumed by executor ledger", 403)
-            phash = security_policy.canonical_params_digest(req["params"])
+            if not req["session_digest"]:
+                raise ExecutorError("Missing session binding", 403)
+            signed_params = dict(req["params"])
+            if req["op"] == "vm_create":
+                signed_params.pop("custom", None)
+            phash = security_policy.canonical_params_digest(signed_params)
             cur = web_conn.execute(
                 "UPDATE operation_grant SET consumed_at = ? "
-                "WHERE token_hash = ? AND user_id = ? AND credential_id = ? "
+                "WHERE token_hash = ? AND user_id = ? AND session_digest = ? AND credential_id = ? "
                 "AND subscription_id = ? AND action = ? AND resource = ? "
                 "AND params_hash = ? AND consumed_at IS NULL AND expires_at > ?",
                 (
                     now,
                     digest,
                     req["user_id"],
+                    req["session_digest"],
                     req["credential_id"],
                     req["subscription_id"].lower(),
                     req["action"],
@@ -345,7 +359,7 @@ class ExecutorClient:
             return cls(tcp_addr=(host, int(port_str)), tcp_secret=secret)
         return None
 
-    def dispatch(self, op, user_id, credential_id, subscription_id, resource, params, grant_token=""):
+    def dispatch(self, op, user_id, credential_id, subscription_id, resource, params, grant_token="", session_digest=""):
         payload = {
             "op": op,
             "user_id": int(user_id),
@@ -354,6 +368,7 @@ class ExecutorClient:
             "resource": str(resource or ""),
             "params": dict(params or {}),
             "grant_token": str(grant_token or ""),
+            "session_digest": session_digest,
         }
         if self.tcp_secret:
             payload["ipc_mac"] = _sign_ipc(self.tcp_secret, payload)
@@ -363,7 +378,11 @@ class ExecutorClient:
         if self.socket_path:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             sock.settimeout(self.timeout)
-            sock.connect(self.socket_path)
+            try:
+                sock.connect(self.socket_path)
+            except OSError as exc:
+                sock.close()
+                raise ExecutorError("执行服务暂不可用，请检查本机服务状态。", 503) from exc
         else:
             sock = socket.create_connection(self.tcp_addr, timeout=self.timeout)
             sock.settimeout(self.timeout)
@@ -497,9 +516,16 @@ def _default_azure_handler(req):
                     "with_ipv6": bool(p.get("with_ipv6", False)),
                     "nsg_ports": p.get("nsg_ports"),
                 }
-                log_ids.append(panel.queue_operation(
+                log_id = panel.queue_operation(
                     record, "创建 VM", name, panel.create_vm_operation, op_args, extra_kwargs,
-                ))
+                )
+                log_ids.append(log_id)
+                panel._save_deploy_receipt(record.id, {
+                    "log_id": log_id, "subscription_id": record.subscription_id,
+                    "subscription_account": record.account, "resource_group": name, "name": name,
+                    "username": username, "password": password, "location": p["location"],
+                    "size": p["size"], "os": p["os"], "disk_gb": p["disk"], **extra_kwargs,
+                })
             return {"operation_ids": log_ids}
         else:
             raise ExecutorError("Unsupported operation", 400)

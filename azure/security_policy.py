@@ -67,6 +67,12 @@ ACTION_RULES = {
         "totp": ("password", "otp"),
         "passkey": ("passkey",),
     },
+    "open_ports": {
+        "tier": "always",
+        "none": ("password",),
+        "totp": ("password", "otp"),
+        "passkey": ("passkey",),
+    },
     "vm_power": {
         "tier": "write",
         "none": ("password",),
@@ -81,7 +87,7 @@ ACTION_RULES = {
     },
 }
 
-AZURE_WRITE_ACTIONS = frozenset(("create_vm", "delete_resource", "vm_power", "vm_network"))
+AZURE_WRITE_ACTIONS = frozenset(("create_vm", "delete_resource", "vm_power", "vm_network", "open_ports"))
 
 
 def canonical_params_digest(params):
@@ -342,7 +348,7 @@ def install(panel):
     panel.issue_operation_grant = issue_grant
 
     def consume_grant(raw_token, user_id, sess_digest, credential_id, subscription_id, action, resource, params):
-        if not raw_token or not isinstance(raw_token, str):
+        if not raw_token or not isinstance(raw_token, str) or len(raw_token) > 128:
             return False
         now = time.time()
         digest = hash_grant_token(raw_token.strip())
@@ -355,6 +361,7 @@ def install(panel):
             action=action,
             resource=resource or "",
             params_hash=canonical_params_digest(params),
+            auth_mode=auth_mode_for(current_user),
         ).filter(
             OperationGrant.consumed_at.is_(None),
             OperationGrant.expires_at > now,
@@ -373,14 +380,17 @@ def install(panel):
         if panel.login_retry_after(ip, account):
             abort(429)
         needed = required_factors(action, mode_name)
+        # Requesting a challenge is not a failed login. Count only supplied factors.
+        if ("password" in needed and not password) or ("otp" in needed and not code):
+            return False, "请完成身份验证后继续。"
         if "password" in needed:
-            if not password or not user.validate_password(password):
+            if not user.validate_password(password):
                 panel.register_login_failure(ip, account)
                 panel.record_login_audit(account, ip, "失败", f"操作验证失败:{action}")
                 record_anomaly_failure(action, "管理员密码校验失败")
                 return False, "管理员密码不正确"
         if "otp" in needed:
-            if not code or not panel.verify_totp(user, code):
+            if not panel.verify_totp(user, code):
                 panel.register_login_failure(ip, account)
                 panel.record_login_audit(account, ip, "失败", f"动态码验证失败:{action}")
                 record_anomaly_failure(action, "验证器动态码不正确")
@@ -389,10 +399,12 @@ def install(panel):
 
     panel.verify_inline_factors = verify_inline_factors
 
+    panel.verify_removal_factors = verify_inline_factors
+
     def check_policy_allows_action(action, subscription_id="", target=""):
         policy = get_policy()
         if action in AZURE_WRITE_ACTIONS:
-            if policy.mode == "readonly":
+            if policy.mode == "readonly" or policy.mode not in SECURITY_MODES:
                 record_event("policy", action, "只读模式已阻止 Azure 写入操作", severity="warning",
                              subscription_id=subscription_id, target=target)
                 return False, "当前处于只读模式，已冻结全部 Azure 资源修改操作。", 403
@@ -465,8 +477,13 @@ def install(panel):
 
     def check_create_quotas(credential_id, requested_count):
         policy = get_policy()
+        subscription = panel.Credential.query.get(credential_id)
+        if not subscription:
+            return False, "订阅已移除，请刷新后重试。"
+        ids = db.session.query(panel.Credential.id).filter(
+            db.func.lower(panel.Credential.subscription_id) == subscription.subscription_id.lower())
         active_creates = panel.OperationLog.query.filter(
-            panel.OperationLog.credential_id == credential_id,
+            panel.OperationLog.credential_id.in_(ids),
             panel.OperationLog.action == "创建 VM",
             panel.OperationLog.status.in_(panel.ACTIVE_TASK_STATUSES),
         ).count()
@@ -474,7 +491,7 @@ def install(panel):
             return False, f"单订阅并发创建上限为 {policy.max_concurrent_creates}（当前执行/排队中 {active_creates} 个）。"
         day_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
         created_today = panel.OperationLog.query.filter(
-            panel.OperationLog.credential_id == credential_id,
+            panel.OperationLog.credential_id.in_(ids),
             panel.OperationLog.action == "创建 VM",
             panel.OperationLog.created_at >= day_start,
             panel.OperationLog.status != "中断",
@@ -501,11 +518,10 @@ def install(panel):
 
     @app.context_processor
     def security_center_context():
-        if request.endpoint not in ("system_settings", "deploy_vm_panel", "create_vm", "vm_list", "fleet_overview", "login"):
+        if not current_user.is_authenticated:
             return {}
         policy = get_policy()
-        user = current_user if current_user.is_authenticated else None
-        mode_name = auth_mode_for(user) if user else "none"
+        mode_name = g.removal_auth_mode if hasattr(g, "removal_auth_mode") else auth_mode_for(current_user)
         return {
             "security_policy": policy,
             "current_auth_mode": mode_name,
@@ -551,12 +567,19 @@ def install(panel):
         except (TypeError, ValueError):
             return jsonify(ok=False, error="无效订阅"), 400
         sub_id = str(data.get("subscription_id") or "").strip()
+        if action in AZURE_WRITE_ACTIONS or action == "view_receipt":
+            if not 0 < cid < 2**63 or not sub_id:
+                return jsonify(ok=False, error="请刷新页面并重新选择订阅"), 409
+        elif cid or sub_id:
+            return jsonify(ok=False, error="此操作无需订阅信息"), 400
         if cid:
             record = panel.Credential.query.get_or_404(cid)
             if sub_id and sub_id.lower() != record.subscription_id.lower():
                 return jsonify(ok=False, error="订阅绑定已改变，请刷新页面后重试。"), 409
             sub_id = record.subscription_id
-        resource = str(data.get("resource") or "").strip()[:180]
+        resource = str(data.get("resource") or "").strip()
+        if len(resource) > 180:
+            return jsonify(ok=False, error="操作目标过长"), 400
         params = data.get("params") if isinstance(data.get("params"), dict) else {}
         allowed, msg, status = check_policy_allows_action(action, sub_id, resource)
         if not allowed:
@@ -602,7 +625,6 @@ def install(panel):
                 panel.register_login_failure(ip, current_user.username)
                 record_anomaly_failure(action, "Passkey 敏感操作验证失败", subscription_id=sub_id, target=resource)
                 return jsonify(ok=False, error="Passkey 验证失败"), 403
-            panel.clear_login_failures(ip, current_user.username)
             grant = issue_grant(current_user, sess_digest, cid, sub_id, action, resource, params)
             record_event("authz", action, "已签发 Passkey 一次性授权票据", subscription_id=sub_id, target=resource)
             return jsonify(ok=True, mode="passkey", grant_token=grant, expires_in=GRANT_TTL_SECONDS)
@@ -627,7 +649,7 @@ def install(panel):
             "max_concurrent_creates": str(request.form.get("max_concurrent_creates") or "").strip(),
             "daily_create_limit": str(request.form.get("daily_create_limit") or "").strip(),
             "high_price_threshold": str(request.form.get("high_price_threshold") or "").strip(),
-            "allow_batch_delete": request.form.get("allow_batch_delete") == "1",
+            "allow_batch_delete": False,
         }
         ok, err, status = enforce_action_auth("change_security", resource="security_policy", params=params)
         if not ok:
@@ -776,9 +798,10 @@ def install(panel):
                   help="Path to write/read the new master key (0600). Generated if omitted.")
     @click.option("--confirm", is_flag=True, help="Confirm rotating the master key after backup.")
     def rotate_master_key_cli(new_key_file, confirm):
-        """Safely rotate .master-key and re-encrypt all stored secrets atomically."""
+        """Rotate encrypted data offline. Restart completes an interrupted key handoff."""
         from pathlib import Path
-        from credential_security import CredentialCipher, MASTER_KEY_FILE, validate_master_key
+        from credential_security import MASTER_KEY_FILE, validate_master_key
+        from key_rotation import rotate
         if not confirm:
             raise click.ClickException("主密钥轮换需要显式传入 --confirm，且不会静默覆盖现有密钥。")
         if os.environ.get("AZURE_MANAGER_MASTER_KEY", "").strip():
@@ -800,51 +823,6 @@ def install(panel):
                     fp.write(new_key + "\n")
         else:
             new_key = secrets.token_urlsafe(48)
-        old_cipher = panel.credential_cipher
-        new_cipher = CredentialCipher(new_key)
-        backup_stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-        db_backup = db_path.with_name(f"{db_path.name}.pre-key-rotate-{backup_stamp}.bak")
-        key_backup = old_key_path.with_name(f".master-key.bak-{backup_stamp}")
-        import shutil
-        shutil.copy2(db_path, db_backup)
-        db_backup.chmod(0o600)
-        shutil.copy2(old_key_path, key_backup)
-        key_backup.chmod(0o600)
-
-        try:
-            for cred in panel.Credential.query.all():
-                if cred.client_secret:
-                    plain = old_cipher.decrypt(cred.client_secret)
-                    cred.client_secret = new_cipher.encrypt(plain)
-            for user in User.query.all():
-                if user.default_vm_script:
-                    plain = old_cipher.decrypt(user.default_vm_script)
-                    user.default_vm_script = new_cipher.encrypt(plain)
-            for log in panel.OperationLog.query.filter(panel.OperationLog._detail.isnot(None), panel.OperationLog._detail != "").all():
-                plain = old_cipher.decrypt(log._detail)
-                log._detail = new_cipher.encrypt(plain)
-            for prof in panel.SecurityProfile.query.filter(panel.SecurityProfile.otp.isnot(None)).all():
-                plain = old_cipher.decrypt(prof.otp)
-                prof.otp = new_cipher.encrypt(plain)
-            for cached in panel.ApiCache.query.filter(panel.ApiCache.key.startswith("deploy_receipts:", autoescape=True)).all():
-                items = json.loads(cached.payload_json)
-                if isinstance(items, list):
-                    for item in items:
-                        if isinstance(item, dict) and item.get("password") and old_cipher.is_encrypted(item["password"]):
-                            item["password"] = new_cipher.encrypt(old_cipher.decrypt(item["password"]))
-                    cached.payload_json = json.dumps(items, ensure_ascii=False)
-            tmp_key = old_key_path.with_name(".master-key.new")
-            fd = os.open(str(tmp_key), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fp:
-                fp.write(new_key + "\n")
-            db.session.commit()
-            os.replace(tmp_key, old_key_path)
-            old_key_path.chmod(0o600)
-            AdminSession.query.delete()
-            db.session.commit()
-            record_event("key", "rotate_master_key", "主密钥已完成轮换并撤销全部旧会话",
-                         severity="warning", username="local-cli", ip_address="127.0.0.1")
-            click.echo(f"主密钥轮换完成。备份：{db_backup.name} / {key_backup.name}。请重启面板使会话密钥生效。")
-        except Exception as exc:
-            db.session.rollback()
-            raise click.ClickException(f"轮换失败，原数据库与密钥未修改：{type(exc).__name__}")
+        rotate(panel, old_key_path, db_path, new_key)
+        record_event("key", "rotate_master_key", "主密钥已轮换，已注销所有会话",
+                     severity="warning", username="local-cli", ip_address="127.0.0.1")

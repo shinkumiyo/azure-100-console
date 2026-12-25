@@ -143,11 +143,15 @@
                         <div class="form-text">可直接修改，最多 20 个字符。下次登录请用新用户名。</div>
                     </div>
                     <div class="col-md-6">
+                        {% if auth_mode == 'passkey' %}
+                        <p class="form-text mt-4" data-en="Verify with your passkey when saving changes.">保存修改时，请使用已绑定的 Passkey 确认。</p>
+                        {% else %}
                         <label class="form-label" for="settings-current-password">当前密码</label>
                         <input class="form-control form-control-sm" id="settings-current-password" name="current_password"
                                type="password" autocomplete="current-password">
                         <div class="form-text">只改用户名时，验证当前密码即可，无需设置新密码。</div>
                         {% if auth_mode == 'totp' %}<input name="otp" class="form-control mt-2" placeholder="验证器动态码" autocomplete="one-time-code" inputmode="numeric" required>{% endif %}
+                        {% endif %}
                     </div>
                 </div>
                 <details class="border-top mt-4 pt-3" id="password-options" {% if errors.account and request.form.get('new_password') %}open{% endif %}>
@@ -178,7 +182,9 @@
             <form id="factor-settings">
                 <p class="small text-body-secondary" data-en="Passkeys disable password sign-in. Recover on the VPS with az → 4. Authenticator sign-in requires a password and a six-digit code.">绑定 Passkey 后仅可用它登录。设备丢失请在 VPS 用 az → 4 重置。验证器 2FA 登录需要密码和六位动态码。</p>
                 <div class="d-flex flex-wrap gap-2">
+                    {% if auth_mode != 'passkey' %}
                     <input type="password" class="form-control w-auto" id="factor-password" autocomplete="current-password" placeholder="当前管理员密码" required>
+                    {% endif %}
                     {% if auth_mode == 'none' %}
                     <button type="submit" value="totp" class="btn btn-outline-primary">绑定验证器</button>
                     <button type="submit" value="passkey" class="btn btn-outline-primary">注册 Passkey</button>
@@ -261,13 +267,7 @@
                     <div class="col-12">
                         <label class="form-label" for="pol-wl" data-en="Admin IP whitelist (optional)">管理员 IP 白名单（可选，每行一个 IP 或 CIDR）</label>
                         <textarea class="form-control form-control-sm font-monospace" id="pol-wl" name="ip_whitelist" rows="2" placeholder="留空表示不限制">{{ security_policy.ip_whitelist }}</textarea>
-                        <div class="form-text">若误配导致无法访问，可在 VPS 终端运行 <code>flask --app app security-policy --clear-ip-whitelist</code> 恢复。</div>
-                    </div>
-                    <div class="col-12">
-                        <label class="form-check small">
-                            <input class="form-check-input" type="checkbox" name="allow_batch_delete" value="1" {% if security_policy.allow_batch_delete %}checked{% endif %}>
-                            <span class="form-check-label">允许批量删除操作（默认关闭）</span>
-                        </label>
+                        <div class="form-text" data-en="Locked out? Run az on the VPS, then select 6 → 8 to clear the allowlist.">无法访问时，在 VPS 运行 az，选择 6 → 8 清空白名单。</div>
                     </div>
                     {% if auth_mode == 'passkey' %}
                     <div class="col-12">

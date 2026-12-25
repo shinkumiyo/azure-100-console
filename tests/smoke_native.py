@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
-from live_panel import verify, capture
+from live_panel import verify, verify_install_summary, capture
 
 root = Path("/opt/azure-manager")
 menu = Path("/usr/local/sbin/az100")
@@ -19,6 +19,7 @@ def check():
     output = capture("bash", "install.sh", "1")
     entry = next(x.split("=", 1)[1] for x in env.read_text().splitlines()
                  if x.startswith("AZURE_MANAGER_ENTRY="))
+    verify_install_summary(output, entry)
     assert entry in capture(menu, "3")
     assert "安全与登录管理" in capture(menu, answer="3\n6\n1\n2\n0\n0\n")
     login = verify(output, entry)

@@ -105,10 +105,11 @@ def install(panel):
 
     panel.verify_totp = verify_totp
 
-    def reauthenticate(password, code="", action="change_security", resource="", params=None, grant_token=""):
+    def reauthenticate(password, code="", action="change_security", resource="", params=None, grant_token="", credential_record=None):
         if hasattr(panel, "enforce_action_auth"):
             ok, _err, _status = panel.enforce_action_auth(
                 action,
+                credential_record=credential_record,
                 resource=resource,
                 params=params,
                 grant_token=grant_token,

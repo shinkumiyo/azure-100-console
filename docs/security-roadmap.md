@@ -14,5 +14,5 @@
 4. **国际化（i18n）维护**：
    - 当前继续使用 `locale.js` + `data-en` 属性保证零构建依赖；后续新增页面优先使用模板 `data-en` 属性，减少全局 `MutationObserver` 字典体积。
 5. **供应链与依赖升级**：
-   - 新增 `.github/dependabot.yml` 与 CI `audit` job（`pip-audit -r requirements-base.txt` 提示性扫描）。
-   - `Flask 2.2.5` + `Flask-SQLAlchemy 2.5.1` + `SQLAlchemy 1.4.54` 计划后续整体迁移到 `Flask 3.x` + `Flask-SQLAlchemy 3.x` + `SQLAlchemy 2.x`（需同步替换 `.query.get(...)` 与 `datetime.utcnow()`）。
+   - 依赖审计与回归测试均参与构建结果。审计未通过时先检查报告再发布。
+   - 已迁移到 Flask 3.1、Flask-SQLAlchemy 3.1 和 SQLAlchemy 2.0。旧查询接口和 UTC 时间调用仍需逐步更新。

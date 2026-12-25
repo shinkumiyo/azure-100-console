@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 
 MENU = "/usr/local/sbin/az100"
 CADDY = Path("/etc/caddy/Caddyfile")
@@ -120,9 +121,14 @@ def access(first=False):
         for line in busy.splitlines():
             print(" ", line[:160])
         print("如已有其他网站，请选 2 接入现有代理。")
-    print("\n  1  自动 HTTPS · Caddy\n  2  手动反代 · 已有网站\n  3  公网 HTTP · IP:7777（高风险）\n  0  " +
-          ("暂不开放，仅限本机" if first else "返回上一级"))
-    choice = input("  请选择 [0-3] > ").strip()
+    print("\n  " + paint("1;36", "配置访问方式"))
+    rule()
+    print("  " + paint("1;36", "[1]") + "  Caddy 自动 HTTPS")
+    print("  " + paint("1;36", "[2]") + "  接入已有 HTTPS 反向代理")
+    print("  " + paint("1;31", "[3]") + "  公网 HTTP · 7777（明文）")
+    print("  [0]  " + ("暂不开放，仅限本机（默认）" if first else "返回上一级"))
+    rule()
+    choice = input("  选择 › ").strip() or "0"
     if choice == "0" or (first and not choice):
         return None
     if choice == "1" and ext_caddy:
@@ -251,21 +257,52 @@ def site(mode, host, template, root):
         raise
 
 
+def paint(code, value):
+    if not sys.stdout.isatty() or "NO_COLOR" in os.environ or os.getenv("TERM") == "dumb":
+        return value
+    return f"\033[{code}m{value}\033[0m"
+
+
+def columns():
+    return max(20, min(72, shutil.get_terminal_size().columns - 4))
+
+
+def rule():
+    print("  " + paint("2;36", "─" * columns()))
+
+
+def cells(label):
+    return sum(2 if unicodedata.east_asian_width(char) in ("W", "F") else 1 for char in label)
+
+
+def action_rows(rows, danger=()):
+    width = columns()
+    for first, second in rows:
+        def option(item):
+            number, label = item
+            color = "1;31" if number in danger else "1;36"
+            return paint(color, f"[{number}]") + "  " + label
+        if width >= 58 and cells(second[1]) + 5 <= width // 2:
+            print("  " + option(first) + " " * (width // 2 - 5 - cells(first[1])) + option(second))
+        else:
+            print("  " + option(first))
+            print("  " + option(second))
+
+
 def security():
     while True:
-        print(
-            "\n  安全与登录管理  ·  IP 解封不影响账号限制\n"
-            "  1  最近登录记录\n"
-            "  2  已封禁的 IP\n"
-            "  3  解封指定 IP\n"
-            "  4  解封全部 IP\n"
-            "  5  更换安全入口\n"
-            "  6  紧急冻结写入（只读模式）\n"
-            "  7  恢复标准安全模式\n"
-            "  8  清空管理员 IP 白名单\n"
-            "  0  返回上一级"
-        )
-        action = input("  请选择 [0-8] > ").strip()
+        print("\n  " + paint("1;36", "Azure 100 Console") + "  /  安全与登录管理")
+        rule()
+        action_rows((
+            ((1, "最近登录记录"), (2, "查看封禁 IP")),
+            ((3, "解封指定 IP"), (4, "解封全部 IP")),
+            ((5, "更换安全入口"), (6, "冻结云端写入")),
+            ((7, "恢复标准模式"), (8, "清空 IP 白名单")),
+        ), danger=(4, 6, 8))
+        rule()
+        print("  [0]  返回主菜单")
+        print("  " + paint("2", "解封 IP 不会解除账号限制。"))
+        action = input("  选择 › ").strip() or "0"
         if action == "0":
             return
         if action not in ("1", "2", "3", "4", "5", "6", "7", "8"):
@@ -293,30 +330,36 @@ def security():
 
 
 def draw_menu(docker, version, running, origin, public):
-    color = sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb"
-    def paint(code, label):
-        return f"\033[{code}m{label}\033[0m" if color else label
-
-    width = min(58, shutil.get_terminal_size().columns - 4)
-    rule = "  " + paint("2", "─" * max(16, width))
-    status = paint("32", "运行中") if running else paint("31", "未运行")
-    access = origin or (paint("1;31", "公网 HTTP · 7777 · 明文传输") if public else "仅本机访问")
-    print("\n  " + paint("1;36", "Azure 100 Console") + "   " + ("Docker" if docker else "原生部署"))
-    print(rule)
-    print(f"  服务   {status}    版本   {version}")
-    print(f"  访问   {access}")
-    print(rule)
-    groups = (
-        ("状态与升级", ((1, "检查服务状态"), (2, "检查并升级面板"))),
-        ("访问与账号", ((3, "查看登录入口"), (4, "重置密码并清除验证方式"), (5, "配置 HTTPS 或公网访问"))),
-        ("安全与维护", ((6, "安全与登录管理"), (7, "重启面板"))),
-    )
-    for section, actions in groups:
-        print("  " + paint("1", section))
-        for key, title in actions:
-            print("    " + paint("36", f"[{key}]") + "  " + title)
-    print(rule)
-    print("  " + paint("31", "[8]  完整卸载（需二次确认）"))
+    width = columns()
+    deployment = "Docker" if docker else "原生部署"
+    title = "Azure 100 Console"
+    print("\n  " + paint("1;36", title) +
+          (" " * (width - cells(title) - cells(deployment)) if width >= 32 else "\n  ") +
+          paint("1", deployment))
+    rule()
+    status = paint("1;32", "● 运行中") if running else paint("1;31", "○ 未运行")
+    sep = "    " if width >= 38 else "\n  "
+    print(f"  服务  {status}{sep}版本  {version}")
+    if origin:
+        host = origin.partition("://")[2] or origin
+        print("  访问  " + paint("32", "HTTPS") + ("  " if cells(host) + 15 <= width else "\n  ") + host)
+    elif public:
+        print("  访问  " + paint("1;31", "公网 HTTP · 7777"))
+        print("  " + paint("33", "明文传输，建议选 5 启用 HTTPS"))
+    else:
+        print("  访问  仅本机  " + paint("33", "选 5 配置域名"))
+    if not running:
+        print("  " + paint("33", "服务未运行，选 1 检查或选 7 重启。"))
+    rule()
+    print("  " + paint("1", "面板管理"))
+    action_rows((
+        ((1, "检查服务状态"), (2, "检查并升级面板")),
+        ((3, "查看登录入口"), (5, "配置 HTTPS / 公网 HTTP")),
+        ((6, "安全与登录管理"), (7, "重启面板")),
+    ))
+    print("\n  " + paint("1;33", "需确认") + paint("2", "   回车默认取消"))
+    action_rows((((4, "重置密码并清除验证方式"), (8, "完整卸载并删除本机数据")),), danger=(4, 8))
+    rule()
     print("  [0]  退出")
 
 
@@ -332,13 +375,15 @@ def dashboard(docker):
         public = cfg.get("AZURE_MANAGER_BIND") == "0.0.0.0:7777"
         version = (root / "REVISION").read_text().strip()[:10] if (root / "REVISION").exists() else "本地"
         draw_menu(docker, version, running, origin, public)
-        choice = input("\n  输入编号 › ").strip()
+        choice = input("  选择 › ").strip() or "0"
         if choice == "0":
             break
         if choice == "6":
             security()
         elif choice in list("1234578"):
             result = subprocess.run([MENU, choice])
+            if result.returncode:
+                print(paint("33", "  操作未完成，请查看上方提示。"))
             if result.returncode == 0 and choice == "2" and Path(MENU).exists():
                 os.execv(MENU, [MENU])
         else:

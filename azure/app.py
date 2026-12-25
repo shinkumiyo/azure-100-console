@@ -9,6 +9,7 @@ import sys
 import ipaddress
 import admin_security
 import executor_service
+import key_rotation
 import extra_routes
 import migrations
 import panel_backup
@@ -138,6 +139,13 @@ VM_USERNAME_ALPHABET = string.ascii_lowercase + string.digits
 VM_PASSWORD_ALPHABET = string.ascii_letters + string.digits + "!@#%_-"
 
 
+database_uri = os.environ.get(
+    "AZURE_MANAGER_DATABASE_URI", "sqlite:///" + str(Path(__file__).with_name("database.db")))
+if not os.getenv("AZURE_MANAGER_MASTER_KEY", "").strip():
+    _key_lock = key_rotation.keep_lock("rotate-master-key" in sys.argv)
+    if Path(".master-key.pending").exists():
+        from sqlalchemy.engine import make_url
+        key_rotation.finish_pending(make_url(database_uri).database)
 master_key, master_key_source, generated_key_path = load_master_key()
 credential_cipher = CredentialCipher(master_key)
 
@@ -161,10 +169,6 @@ if environment_flag("AZURE_MANAGER_TRUST_PROXY", False):
         return proxied_app(environ, start_response)
 
     app.wsgi_app = trusted_proxy
-database_uri = os.environ.get(
-    "AZURE_MANAGER_DATABASE_URI",
-    "sqlite:///{}".format(os.path.join(app.root_path, "database.db")),
-)
 app.config["SQLALCHEMY_DATABASE_URI"] = database_uri
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"hide_parameters": True}
@@ -708,7 +712,8 @@ def ensure_database_schema():
                 db.session.add(SecurityProfile(user_id=existing.id, must_change=True))
                 AdminSession.query.delete()
                 db.session.commit()
-        if not {"unlock-ip", "access-report"}.intersection(sys.argv):
+        if not {"unlock-ip", "access-report", "security-policy", "rotate-master-key", "executor_service.py"}.intersection(
+                Path(arg).name for arg in sys.argv):
             mark_interrupted_operations()
         for cached in ApiCache.query.filter(or_(ApiCache.key.startswith("op_audit:", autoescape=True),
                                                ApiCache.key.startswith("deploy_receipts:", autoescape=True))).yield_per(100):
@@ -781,7 +786,10 @@ def load_user(user_id):
         return None
     policy = get_security_policy()
     last_seen = grant.last_seen_at or grant.created_at or now
-    if last_seen + timedelta(minutes=policy.idle_timeout_minutes) <= now:
+    if ((grant.created_at and grant.created_at + timedelta(hours=policy.max_session_hours) <= now)
+            or last_seen + timedelta(minutes=policy.idle_timeout_minutes) <= now):
+        grant.revoked_at = now
+        db.session.commit()
         return None
     if not grant.last_seen_at or (now - grant.last_seen_at).total_seconds() >= security_policy.SESSION_TOUCH_INTERVAL_SECONDS:
         grant.last_seen_at = now
@@ -1724,7 +1732,7 @@ def receipt_password(credential_id, operation_id):
     OperationLog.query.filter_by(id=operation_id, credential_id=credential_id, action="创建 VM").first_or_404()
     if not reauthenticate(
         request.form.get("password", ""), request.form.get("otp", "").strip(),
-        action="view_receipt", resource=f"receipt:{operation_id}",
+        action="view_receipt", credential_record=record, resource=f"receipt:{operation_id}",
         params={"subscription_id": record.subscription_id},
         grant_token=request.form.get("grant_token", "").strip(),
     ):
@@ -2111,6 +2119,11 @@ def queue_operation(credential_record, action, target, operation, args, kwargs=N
             raise pacing.CloudBusy("账户已更改，请刷新后重新选择。")
         subscription_ids = db.session.query(Credential.id).filter(
             db.func.lower(Credential.subscription_id) == credential_record.subscription_id.lower())
+        # Recheck inside the queue lock after any interactive authorization.
+        if action == "创建 VM":
+            permitted, reason = check_create_quotas(current.id, 1)
+            if not permitted:
+                raise pacing.CloudBusy(reason)
         group = target.split("/", 1)[0].lower()
         group_actions = ("创建 VM", "删除资源组")
         active = OperationLog.query.filter(OperationLog.credential_id.in_(subscription_ids),
@@ -2846,11 +2859,11 @@ def system_settings():
                     params={"username": values["username"], "password_changed": password_changed},
                     grant_token=request.form.get("grant_token", "").strip(),
                 ):
-                    errors["account"].append("当前密码不正确或验证码无效")
+                    errors["account"].append("当前密码不正确或验证码无效" if not passkey_required(current_user) else "Passkey 验证已失效，请重新保存。")
             if password_changed:
                 if not admin_security.strong_password(new_password):
                     errors["account"].append(admin_security.PASSWORD_RULE)
-                elif new_password == current_password:
+                elif current_user.validate_password(new_password):
                     errors["account"].append("新密码不能与当前密码相同")
                 if new_password != password_confirmation:
                     errors["account"].append("两次输入的新密码不一致")
@@ -3101,7 +3114,9 @@ def create_vm(credential_id):
             if wants_json:
                 return jsonify(ok=False, error="；".join(errors), errors=errors), 400
             return create_vm_template(credential_record, values, errors), 400
+        require_vm_subscription(credential_record)
         create_params = {
+            "custom_sha256": hashlib.sha256(values["custom"].encode()).hexdigest(),
             "names": list(values["names"]),
             "location": values["location"],
             "size": values["size"],
@@ -3120,6 +3135,13 @@ def create_vm(credential_id):
             if wants_json:
                 return jsonify(ok=False, error=quota_err), 429
             return create_vm_template(credential_record, values, [quota_err]), 429
+        token = (request.form.get("grant_token") or request.headers.get("X-Action-Grant") or "").strip()
+        allowed, reason, status = check_policy_allows_action("create_vm", credential_record.subscription_id, "vm_create")
+        if not allowed:
+            _abort_auth_error(reason, status)
+        if wants_json and not token and not (request.form.get("admin_password") or request.form.get("otp")):
+            return jsonify(ok=False, auth_required=True, auth_mode=auth_mode_for(current_user),
+                           grant_params=create_params, error="请验证后提交开机任务。"), 403
         if executor_client is None:
             auth_ok, auth_err, auth_status = enforce_action_auth(
                 "create_vm",
@@ -3133,15 +3155,10 @@ def create_vm(credential_id):
                     return jsonify(
                         ok=False,
                         error=auth_err,
-                        auth_required=True,
-                        auth_mode=auth_mode_for(current_user),
-                        grant_params=create_params,
+                        auth_required=False,
                     ), auth_status
                 return create_vm_template(credential_record, values, [auth_err]), auth_status
         else:
-            allowed_pol, pol_err, pol_status = check_policy_allows_action("create_vm", credential_record.subscription_id, "vm_create")
-            if not allowed_pol:
-                return (jsonify(ok=False, error=pol_err), pol_status) if wants_json else (create_vm_template(credential_record, values, [pol_err]), pol_status)
             try:
                 exec_reply = executor_client.dispatch(
                     "vm_create",
@@ -3149,13 +3166,18 @@ def create_vm(credential_id):
                     credential_record.id,
                     credential_record.subscription_id,
                     "vm_create",
-                    create_params,
-                    grant_token=(request.form.get("grant_token") or request.headers.get("X-Action-Grant") or "").strip(),
+                    dict(create_params, custom=values["custom"]),
+                    grant_token=token, session_digest=session_digest(),
                 )
             except executor_service.ExecutorError as exc:
-                return (jsonify(ok=False, error=str(exc), auth_required=True), exc.status_code) if wants_json else (create_vm_template(credential_record, values, [str(exc)]), exc.status_code)
+                return (jsonify(ok=False, error=str(exc), auth_required=False), exc.status_code) if wants_json else (create_vm_template(credential_record, values, [str(exc)]), exc.status_code)
             if wants_json:
-                return jsonify(ok=True, receipts=[], operation_ids=exec_reply.get("result", {}).get("operation_ids", []),
+                ids = exec_reply["result"]["operation_ids"]
+                receipts = [item for item in _load_deploy_receipts(credential_id)
+                            if item["log_id"] in ids and item["subscription_id"] == credential_record.subscription_id]
+                for item in receipts:
+                    item["status_url"] = url_for("vm_create_status", credential_id=credential_id, operation_id=item["log_id"])
+                return jsonify(ok=True, receipts=receipts, operation_ids=ids,
                                logs_url=url_for("operation_logs", credential_id=credential_id),
                                vms_url=url_for("vm_list", credential_id=credential_id)), 202
             flash("已通过隔离执行服务提交 {} 个 VM 创建任务".format(len(values["names"])))
@@ -3536,7 +3558,17 @@ def _abort_auth_error(message, status_code):
     abort(app.make_response((render_template("500.html", message=message), status_code)))
 
 
+def require_vm_subscription(record):
+    values = request.form.getlist("expected_subscription")
+    if not values and request.headers.get("X-Expected-Subscription"):
+        values = [request.headers["X-Expected-Subscription"]]
+    if len(values) != 1 or values[0].lower() != record.subscription_id.lower():
+        _abort_auth_error("订阅已变更或当前页面已过期，请刷新后重试。", 409)
+
+
 def _dispatch_vm_op(op_name, action_key, action_label, credential_record, resource, params, local_fn, local_args):
+    require_vm_subscription(credential_record)
+    params = dict(params, operation=op_name)
     grant_token = (request.form.get("grant_token") or request.headers.get("X-Action-Grant") or "").strip()
     if executor_client is not None:
         allowed_pol, pol_err, pol_status = check_policy_allows_action(action_key, credential_record.subscription_id, resource)
@@ -3545,7 +3577,7 @@ def _dispatch_vm_op(op_name, action_key, action_label, credential_record, resour
         try:
             reply = executor_client.dispatch(
                 op_name, current_user.id, credential_record.id, credential_record.subscription_id,
-                resource, params, grant_token=grant_token,
+                resource, params, grant_token=grant_token, session_digest=session_digest(),
             )
             return reply.get("result", {}).get("operation_id")
         except executor_service.ExecutorError as exc:
@@ -3614,7 +3646,7 @@ def update_vm_nsg(credential_id):
         flash(str(err))
         return redirect(safe_next_url(url_for("vm_list", credential_id=credential_id)))
     _dispatch_vm_op(
-        "vm_nsg", "vm_network", "放行安全组", credential_record,
+        "vm_nsg", "open_ports" if nsg_mode == "all" else "vm_network", "放行安全组", credential_record,
         f"{resource_group}/{vm_name}",
         {"resource_group": resource_group, "vm_name": vm_name, "nsg_mode": nsg_mode, "nsg_ports": raw_ports or ""},
         function.update_vm_nsg_ports, (resource_group, vm_name, ports_arg),
@@ -3653,10 +3685,18 @@ def authorize_removal(record, resource="", params=None, op_name=None):
             _abort_auth_error("订阅绑定已改变或缺失，请刷新页面后重试。", 409)
         if not request.is_secure and login_client_ip() not in ("127.0.0.1", "::1"):
             _abort_auth_error("远程删除需要 HTTPS 连接。", 403)
+        if not grant_token:
+            ok, msg = verify_removal_factors(current_user, "delete_resource",
+                                             password=request.form.get("admin_password", ""),
+                                             code=request.form.get("otp", "").strip())
+            if not ok:
+                _abort_auth_error(msg, 403)
+            grant_token = issue_operation_grant(current_user, session_digest(), record.id, record.subscription_id,
+                                                "delete_resource", resource, params or {})
         try:
             reply = executor_client.dispatch(
                 op_name, current_user.id, record.id, record.subscription_id,
-                resource, params or {}, grant_token=grant_token,
+                resource, params or {}, grant_token=grant_token, session_digest=session_digest(),
             )
             return reply.get("result", {}).get("operation_id")
         except executor_service.ExecutorError as exc:

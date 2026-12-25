@@ -23,7 +23,7 @@
 <div class="alert alert-warning small">备份含可访问 Azure 的授权信息。请另设备份密码并妥善保管。只导入自己生成的文件，密码丢失无法恢复。</div>
 <details class="border-top py-3" {% if storage.accounts %}open{% endif %}>
 <summary class="fw-semibold mb-3">备份</summary>
-<form method="post" action="{{ url_for('manage_backup') }}">
+<form id="backup-form" method="post" action="{{ url_for('manage_backup') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="row g-3">
         <input type="hidden" name="grant_token" value="" disabled>

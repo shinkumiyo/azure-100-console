@@ -1,6 +1,7 @@
 (() => {
     "use strict";
     const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    const label = (zh, en) => document.documentElement.lang === "en" ? en : zh;
     const csrf = () => (csrfMeta ? csrfMeta.content : "");
 
     async function requestGrant({ action, credential_id = 0, subscription_id = "", resource = "", params = {}, password = "", otp = "", mode = "none" }) {
@@ -56,7 +57,8 @@
                 const cid = Number(form.dataset.credentialId || 0);
                 const subId = form.elements.expected_subscription?.value || "";
                 const rg = form.elements.resource_group?.value || "";
-                const resource = btn.dataset.grantResource || rg;
+                const item = form.elements.disk_name?.value || form.elements.ip_name?.value;
+                const resource = btn.dataset.grantResource || (item ? rg + "/" + item : rg);
                 let params = {};
                 if (btn.dataset.grantParamsJson) {
                     try { params = JSON.parse(btn.dataset.grantParamsJson); } catch { params = {}; }
@@ -102,15 +104,19 @@
         });
     }
 
-    function promptAuth({ action, credential_id = 0, subscription_id = "", resource = "", params = {}, mode = "none", needPassword = true, needOtp = false }) {
+    function promptAuth({ action, credential_id = 0, subscription_id = "", resource = "", params = {}, mode = "none", needPassword = true, needOtp = false, summary = "" }) {
         return new Promise((resolve, reject) => {
             const dialog = document.createElement("dialog");
             dialog.className = "auth-panel border-0 rounded-3 shadow p-3";
             const form = document.createElement("form");
             const title = document.createElement("h2");
             title.className = "h6 mb-2";
-            title.textContent = mode === "passkey" ? "请使用 Passkey 验证操作" : "验证管理员身份";
+            title.textContent = label("确认本次操作", "Confirm this action");
             form.appendChild(title);
+            const description = document.createElement("p");
+            description.className = "small text-body-secondary text-break";
+            description.textContent = summary || resource;
+            form.appendChild(description);
 
             const status = document.createElement("p");
             status.className = "small text-danger mb-2";
@@ -123,7 +129,7 @@
                 pwInput.className = "form-control form-control-sm mb-2";
                 pwInput.type = "password";
                 pwInput.name = "password";
-                pwInput.placeholder = "管理员密码";
+                pwInput.placeholder = label("管理员密码", "Admin password");
                 pwInput.autocomplete = "current-password";
                 pwInput.required = true;
                 form.appendChild(pwInput);
@@ -135,7 +141,7 @@
                 otpInput.inputMode = "numeric";
                 otpInput.pattern = "[0-9]{6}";
                 otpInput.autocomplete = "one-time-code";
-                otpInput.placeholder = "6 位验证器动态码";
+                otpInput.placeholder = label("6 位验证器动态码", "6-digit authenticator code");
                 otpInput.required = true;
                 form.appendChild(otpInput);
             }
@@ -145,15 +151,15 @@
             const cancelBtn = document.createElement("button");
             cancelBtn.type = "button";
             cancelBtn.className = "btn btn-sm btn-light border";
-            cancelBtn.textContent = "取消";
+            cancelBtn.textContent = label("取消", "Cancel");
             const okBtn = document.createElement("button");
             okBtn.type = "submit";
             okBtn.className = "btn btn-sm btn-primary";
-            okBtn.textContent = mode === "passkey" ? "验证 Passkey" : "确认验证";
+            okBtn.textContent = mode === "passkey" ? label("验证 Passkey", "Verify passkey") : label("确认验证", "Verify");
             actions.append(cancelBtn, okBtn);
             form.appendChild(actions);
             dialog.appendChild(form);
-            document.body.appendChild(dialog);
+            (document.querySelector(".modal.show") || document.body).appendChild(dialog);
 
             let settled = false;
             const done = (fn, val) => {
@@ -163,12 +169,17 @@
                 dialog.remove();
                 fn(val);
             };
-            cancelBtn.onclick = () => done(reject, new Error("已取消验证"));
-            dialog.addEventListener("cancel", () => done(reject, new Error("已取消验证")));
+            const cancel = () => done(reject, new DOMException(label("已取消验证", "Cancelled"), "AbortError"));
+            // Keep the underlying Bootstrap confirmation open when dismissing this dialog.
+            dialog.addEventListener("keydown", event => {
+                if (event.key === "Escape") event.stopPropagation();
+            });
+            cancelBtn.onclick = cancel;
+            dialog.addEventListener("cancel", cancel);
             form.onsubmit = async ev => {
                 ev.preventDefault();
                 okBtn.disabled = true;
-                status.textContent = "正在验证…";
+                status.textContent = label("正在验证…", "Verifying…");
                 try {
                     const token = await requestGrant({
                         action, credential_id, subscription_id, resource, params, mode,
@@ -184,6 +195,83 @@
             dialog.showModal();
         });
     }
+
+    // Prepare one grant per submission. Never reuse a grant across forms or modal targets.
+    const pending = new WeakSet();
+    const mutations = {
+        "start": ["vm_start", "vm_power", "启动实例", "Start VM"],
+        "stop": ["vm_stop", "vm_power", "停机并释放", "Deallocate VM"],
+        "change-ip": ["vm_change_ip", "vm_network", "更换公网 IP", "Change public IP"],
+        "nsg": ["vm_nsg", "vm_network", "更新安全组", "Update security group"],
+        "ipv6": ["vm_ipv6", "vm_network", "修改双栈网络", "Change IP configuration"]
+    };
+    function submission(form, button) {
+        const mode = document.body.dataset.factor;
+        const data = new FormData(form);
+        const value = name => String(data.get(name) || "").trim();
+        if (mode === "passkey" && form.id === "settings-account-form") {
+            return {mode, action: "change_security", resource: "account",
+                    params: {username: value("username"), password_changed:
+                        Boolean(data.get("new_password") || data.get("password_confirmation"))}};
+        }
+        if (mode === "passkey" && form.id === "backup-form" && ["download", "delete"].includes(button?.value)) {
+            return {mode, action: "change_security", resource: "backup:" + button.value, params: {file: value("file")}};
+        }
+        const match = new URL(form.action).pathname.match(/^\/account\/(\d+)\/vm\/(start|stop|change-ip|nsg|ipv6)$/);
+        if (!match) return;
+        const expose = match[2] === "nsg" && value("nsg_mode") === "all";
+        if (document.body.dataset.policy !== "strict" && !expose) return;
+        const [operation, action, zh, en] = mutations[match[2]];
+        const params = {operation, resource_group: value("resource_group"), vm_name: value("vm_name")};
+        if (operation === "vm_nsg") Object.assign(params, {nsg_mode: value("nsg_mode"), nsg_ports: data.get("nsg_ports") || ""});
+        if (operation === "vm_ipv6") params.mode = value("ipv6_mode") || "enable_ipv6";
+        const resource = params.resource_group + "/" + params.vm_name;
+        const caption = expose ? label("放行所有入站端口", "Open all inbound ports") : label(zh, en);
+        return {mode, action: expose ? "open_ports" : action, params, resource,
+                credential_id: Number(match[1]), subscription_id: value("expected_subscription"),
+                summary: caption + " · " + resource, needPassword: mode === "none" || expose};
+    }
+    document.addEventListener("submit", async event => {
+        const form = event.target;
+        if (!["settings-account-form", "backup-form", "confirm-action-form", "nsg-rules-form", "ipv6-dualstack-form"].includes(form.id)) return;
+        if (form.dataset.approved) return;
+        if (pending.has(form)) { event.preventDefault(); return; }
+        const button = event.submitter;
+        const spec = submission(form, button);
+        if (!spec) return;
+        event.preventDefault();
+        pending.add(form);
+        const message = form.querySelector(".grant-error") || document.createElement("p");
+        message.className = "grant-error small text-danger mt-2";
+        message.setAttribute("role", "alert");
+        message.textContent = "";
+        (form.querySelector(".modal-body") || form).appendChild(message);
+        try {
+            const token = spec.mode === "passkey" ? await requestGrant(spec) : await promptAuth(spec);
+            if (JSON.stringify(spec) !== JSON.stringify(submission(form, button))) {
+                throw new Error(label("操作内容已变更，请重新确认。", "Details changed. Please verify again."));
+            }
+            const grant = document.createElement("input");
+            grant.type = "hidden";
+            grant.name = "grant_token";
+            grant.value = token;
+            const previous = form.querySelector('input[name="grant_token"]');
+            if (previous) previous.disabled = true;
+            form.appendChild(grant);
+            try {
+                pending.delete(form);
+                form.dataset.approved = "1";
+                form.requestSubmit(button || undefined);
+            } finally {
+                delete form.dataset.approved;
+                grant.remove();
+            }
+        } catch (error) {
+            if (error.name !== "AbortError") message.textContent = error.message;
+        } finally {
+            pending.delete(form);
+        }
+    }, true);
 
     window.AzureSecurity = { requestGrant, promptAuth, bindPasskeyGrantButtons };
     document.addEventListener("DOMContentLoaded", bindPasskeyGrantButtons);

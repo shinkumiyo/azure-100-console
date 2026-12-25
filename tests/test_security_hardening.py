@@ -13,12 +13,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pyotp
+from sqlalchemy import create_engine
 
 ROOT = Path(__file__).resolve().parents[1]
 AZURE_DIR = ROOT / "azure"
 if str(AZURE_DIR) not in sys.path:
     sys.path.insert(0, str(AZURE_DIR))
 
+# Never initialize a real panel database when this suite is run by itself.
+os.environ["AZURE_MANAGER_DATABASE_URI"] = "sqlite:///:memory:"
+os.environ["AZURE_MANAGER_MASTER_KEY"] = secrets.token_urlsafe(48)
 import app as app_module  # noqa: E402
 import executor_service  # noqa: E402
 import security_policy  # noqa: E402
@@ -37,6 +41,8 @@ class SecurityHardeningTests(unittest.TestCase):
         self.db_path = Path(self.tmpdir.name) / "test.db"
         self.orig_cwd = os.getcwd()
         os.chdir(self.tmpdir.name)
+        self.orig_config = {key: app_module.app.config[key] for key in
+                            ("TESTING", "SQLALCHEMY_DATABASE_URI", "SESSION_COOKIE_SECURE")}
         app_module.app.config.update(
             TESTING=True,
             SQLALCHEMY_DATABASE_URI="sqlite:///" + self.db_path.as_posix(),
@@ -44,6 +50,9 @@ class SecurityHardeningTests(unittest.TestCase):
         )
         app_module.executor_client = None
         with app_module.app.app_context():
+            # Flask-SQLAlchemy 3 creates the engine once at init_app, before this fixture.
+            self.orig_engine = app_module.db.engine
+            app_module.db.engines[None] = create_engine(app_module.app.config["SQLALCHEMY_DATABASE_URI"])
             app_module.db.drop_all()
             app_module.ensure_database_schema()
             user = app_module.User(username="admin")
@@ -59,6 +68,8 @@ class SecurityHardeningTests(unittest.TestCase):
         with app_module.app.app_context():
             app_module.db.session.remove()
             app_module.db.engine.dispose()
+            app_module.db.engines[None] = self.orig_engine
+        app_module.app.config.update(self.orig_config)
         os.chdir(self.orig_cwd)
         self.tmpdir.cleanup()
 
@@ -128,6 +139,41 @@ class SecurityHardeningTests(unittest.TestCase):
         return data
 
     # --- P0-2 / P0-3: Three-mode auth & single-use grants ---
+
+    def test_opening_or_cancelling_create_never_counts_as_bad_credentials(self):
+        cid, sub = self.add_cred()
+        self.login()
+        url = f"/account/{cid}/vm/create"
+        headers = {"Accept": "application/json"}
+        for _ in range(6):
+            challenge = self.client.post(url, data=self._create_vm_form(sub), headers=headers)
+            self.assertTrue(challenge.get_json()["auth_required"])
+        with app_module.app.app_context():
+            self.assertEqual(app_module.LoginLimit.query.count(), 0)
+        with patch.object(app_module, "queue_operation") as queued:
+            wrong = self.client.post(url, data=self._create_vm_form(sub, admin_password="bad"), headers=headers)
+            self.assertFalse(wrong.get_json()["auth_required"])
+            self.assertEqual(self.client.post(url, data=self._create_vm_form(""), headers=headers).status_code, 409)
+            queued.assert_not_called()
+        with app_module.app.app_context():
+            self.assertEqual(app_module.LoginLimit.query.filter_by(key="ip:127.0.0.1").count(), 1)
+
+    def test_verify_saved_login_receipt_with_subscription_grant(self):
+        cid, sub = self.add_cred()
+        self.login()
+        with app_module.app.app_context():
+            row = app_module.OperationLog(credential_id=cid, action="创建 VM", account="demo", target="lab", status="成功")
+            app_module.db.session.add(row)
+            app_module.db.session.commit()
+            rid = row.id
+            app_module._save_deploy_receipt(cid, {"log_id": rid, "password": "demo-value", "subscription_id": sub})
+        grant = self.client.post("/security/authorize", json=dict(
+            action="view_receipt", resource=f"receipt:{rid}", credential_id=cid, subscription_id=sub,
+            params={"subscription_id": sub}, password=self.pw), headers={"X-CSRFToken": self.csrf()})
+        fields = dict(expected_subscription=sub, grant_token=grant.get_json()["grant_token"], csrf_token=self.csrf())
+        url = f"/account/{cid}/receipt/{rid}/password"
+        self.assertEqual(self.client.post(url, data=fields).get_json()["password"], "demo-value")
+        self.assertEqual(self.client.post(url, data=fields).status_code, 403)
 
     def test_create_vm_requires_reauth_for_password_mode(self):
         cid, sub_id = self.add_cred()
@@ -316,6 +362,23 @@ class SecurityHardeningTests(unittest.TestCase):
                 "resource_group": "rg-1", "vm_name": "vm-1", "admin_password": self.pw,
             }, headers={"Accept": "application/json"}).status_code, 302)
 
+    def test_action_grant_is_specific_to_the_selected_power_operation(self):
+        cid, sub = self.add_cred()
+        self.login()
+        with app_module.app.app_context():
+            app_module.get_security_policy().mode = "strict"
+            app_module.db.session.commit()
+        fields = dict(resource_group="rg1", vm_name="demo", expected_subscription=sub, csrf_token=self.csrf())
+        spec = dict(action="vm_power", credential_id=cid, subscription_id=sub, resource="rg1/demo",
+                    password=self.pw, params=dict(resource_group="rg1", vm_name="demo", operation="vm_start"))
+        grant = self.client.post("/security/authorize", json=spec, headers={"X-CSRFToken": self.csrf()})
+        fields["grant_token"] = grant.get_json()["grant_token"]
+        with patch.object(app_module, "queue_operation", return_value=11) as queue:
+            self.assertEqual(self.client.post(f"/account/{cid}/vm/stop", data=fields).status_code, 403)
+            queue.assert_not_called()
+            self.assertEqual(self.client.post(f"/account/{cid}/vm/start", data=fields).status_code, 302)
+            queue.assert_called_once()
+
     def test_session_idle_timeout_and_revoke_others(self):
         self.login()
         other_client = app_module.app.test_client()
@@ -375,6 +438,7 @@ class SecurityHardeningTests(unittest.TestCase):
             with app_module.app.app_context():
                 cred = app_module.Credential.query.get(cid)
                 cred.set_client_secret("top-secret-sp")
+                app_module._save_deploy_receipt(cid, {"log_id": 11, "password": "receipt-demo"})
                 app_module.db.session.commit()
             with patch.dict(os.environ, {"AZURE_MANAGER_MASTER_KEY": ""}):
                 runner = app_module.app.test_cli_runner()
@@ -387,6 +451,10 @@ class SecurityHardeningTests(unittest.TestCase):
             with app_module.app.app_context():
                 cred = app_module.Credential.query.get(cid)
                 self.assertEqual(new_cipher.decrypt(cred.client_secret), "top-secret-sp")
+                data, ok = app_module._l2_cache_get(f"deploy_receipts:{cid}")
+                self.assertTrue(ok)
+                self.assertEqual(new_cipher.decrypt(data[0]["password_enc"]), "receipt-demo")
+                self.assertFalse(key_file.with_name(".master-key.pending").exists())
         finally:
             app_module.credential_cipher = orig_cipher
 
@@ -430,13 +498,13 @@ class SecurityHardeningTests(unittest.TestCase):
                 )
             # Succeeds once
             reply = client.dispatch("vm_delete_rg", self.user_id, cid, sub_id, "rg-del",
-                                    {"resource_group": "rg-del"}, grant_token=grant)
+                                    {"resource_group": "rg-del"}, grant_token=grant, session_digest="sess-1")
             self.assertEqual(reply["result"]["operation_id"], 99)
             self.assertEqual(executed, ["vm_delete_rg"])
             # Replay rejected
             with self.assertRaises(executor_service.ExecutorError):
                 client.dispatch("vm_delete_rg", self.user_id, cid, sub_id, "rg-del",
-                                {"resource_group": "rg-del"}, grant_token=grant)
+                                {"resource_group": "rg-del"}, grant_token=grant, session_digest="sess-1")
         finally:
             server.shutdown()
             server.server_close()
@@ -465,7 +533,7 @@ class SecurityHardeningTests(unittest.TestCase):
             # First dispatch consumes grant in BOTH web.db and exec.db ledger
             self.assertEqual(client.dispatch(
                 "vm_delete_rg", self.user_id, cid, sub_id, "rg-split",
-                {"resource_group": "rg-split"}, grant_token=grant,
+                {"resource_group": "rg-split"}, grant_token=grant, session_digest="sess-split",
             )["result"]["operation_id"], 123)
             # Even if compromised Web resets consumed_at in web.db, exec.db ledger blocks replay
             with app_module.app.app_context():
@@ -474,7 +542,7 @@ class SecurityHardeningTests(unittest.TestCase):
             with self.assertRaises(executor_service.ExecutorError):
                 client.dispatch(
                     "vm_delete_rg", self.user_id, cid, sub_id, "rg-split",
-                    {"resource_group": "rg-split"}, grant_token=grant,
+                    {"resource_group": "rg-split"}, grant_token=grant, session_digest="sess-split",
                 )
             # Executor-local readonly cannot be overridden by setting web.db mode to standard
             executor_service.set_executor_policy_mode(str(exec_db), "readonly")
@@ -489,7 +557,7 @@ class SecurityHardeningTests(unittest.TestCase):
             with self.assertRaises(executor_service.ExecutorError):
                 client.dispatch(
                     "vm_delete_rg", self.user_id, cid, sub_id, "rg-split",
-                    {"resource_group": "rg-split"}, grant_token=fresh,
+                    {"resource_group": "rg-split"}, grant_token=fresh, session_digest="sess-split",
                 )
             self.assertEqual(executed, ["vm_delete_rg"])
         finally:
