@@ -88,7 +88,7 @@ install_dependencies() {
     [[ -d /run/systemd/system ]] || die '原生部署需要 systemd。其他 Linux 请使用 setup.sh docker。'
     if command -v apt-get >/dev/null; then
         package_step 更新软件包索引 apt-get update
-        DEBIAN_FRONTEND=noninteractive package_step 安装系统依赖 apt-get install -y ca-certificates curl git python3 python3-venv python3-pip util-linux passwd
+        DEBIAN_FRONTEND=noninteractive package_step 安装系统依赖 apt-get install -y ca-certificates curl git python3 python3-venv python3-pip util-linux passwd iproute2
     elif command -v dnf >/dev/null; then
         package_step 安装系统依赖 dnf install -y ca-certificates git python3 python3-pip util-linux shadow-utils
         command -v curl >/dev/null || dnf install -y curl
@@ -155,6 +155,7 @@ install_release() {
         umask 022
         chmod 755 "$release"
         install -m 0644 "$src/deploy/caddy_manager.py" "$src/deploy/console.py" "$src/deploy/shared_caddy.py" "$src/deploy/upgrade.py" "$release/"
+        install -m 0644 "$src/deploy/host_proxy.py" "$src/deploy/nginx-location.conf" "$release/"
         install -m 0644 "$src/deploy/azure-executor.service" "$release/azure-executor.service"
         if [[ ${AZ100_LOCAL_REV:-} =~ ^[0-9a-f]{40}$ ]]; then
             printf '%s\n' "$AZ100_LOCAL_REV" > "$release/REVISION"
@@ -198,7 +199,10 @@ install_release() {
     ln -sfn current/.venv "$root/.venv"
     ln -sfn current/azure "$root/azure"
     install -m 0644 "$src/deploy/$unit" "/etc/systemd/system/$unit"
-    install -Dm 0644 "$src/deploy/nginx-location.conf" /etc/nginx/snippets/azure-manager.conf
+    if [[ ! -e /etc/nginx/snippets/azure-manager.conf && ! -L /etc/nginx/snippets/azure-manager.conf ]]; then
+        install -Dm 0644 "$src/deploy/nginx-location.conf" /etc/nginx/snippets/azure-manager.conf
+        touch "$root/owns-nginx-snippet"
+    fi
     install -m 0700 "$src/install.sh" /usr/local/sbin/az100
     install -m 0755 "$src/deploy/az100-menu.sh" /etc/profile.d/az100-menu.sh
     sh /etc/profile.d/az100-menu.sh install
@@ -258,7 +262,10 @@ uninstall_panel() {
     if [[ -f /etc/profile.d/az100-menu.sh ]]; then sh /etc/profile.d/az100-menu.sh remove; fi
     rm -f /etc/systemd/system/azure-manager.service /etc/profile.d/az100-menu.sh
     systemctl daemon-reload
-    rm -f /etc/azure-manager.env /etc/nginx/snippets/azure-manager.conf
+    if [[ -f $root/owns-nginx-snippet ]] && cmp -s "$root/current/nginx-location.conf" /etc/nginx/snippets/azure-manager.conf; then
+        rm -f /etc/nginx/snippets/azure-manager.conf
+    fi
+    rm -f /etc/azure-manager.env
     rm -rf --one-file-system -- /opt/azure-manager /var/lib/azure-manager /var/backups/azure-manager
     if grep -Eq '^azure-manager:[^:]*:[1-9][0-9]*:[0-9]+:[^:]*:/var/lib/azure-manager:/usr/sbin/nologin$' /etc/passwd; then
         userdel azure-manager

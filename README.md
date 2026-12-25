@@ -45,7 +45,8 @@ curl -fsSLo az100-setup.sh https://raw.githubusercontent.com/shinkumiyo/azure-10
 
 | 服务器现在的情况 | 选择 | 接下来怎么做 |
 | --- | --- | --- |
-| 有域名，准备使用 HTTPS | **1** 自动配置 Caddy | 将域名解析到 VPS，放行 TCP 80 和 443，输入域名，例如 `panel.example.org` |
+| 有域名，准备使用 HTTPS | **1** 自动配置 | 将域名解析到 VPS，放行 TCP 80 和 443。仅在未检测到代理且端口空闲时安装专用 Caddy |
+| 已有系统 Nginx | **1** 复用 Nginx | 输入新域名，复用已有的 Let's Encrypt 证书，或确认后用 Certbot 申请并续期。已有反代规则请选 **2** |
 | 已有 Caddy 在运行 | **1** 复用 Caddy | 输入一个未使用的域名。支持同机自定义 Caddyfile 路径，脚本会备份配置并平滑重载。无法确认配置归属时会停止 |
 | 已有 Nginx 或自定义反代 | **2** 手动反代 | 先让域名通过 HTTPS 代理到本机 `127.0.0.1:7777`，再回到菜单输入域名 |
 | 暂时没有域名 | **3** 公网 HTTP | 先将 TCP 7777 的来源限制为自己的 IP。确认风险后，用终端打印的完整地址访问 |

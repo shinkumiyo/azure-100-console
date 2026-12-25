@@ -45,7 +45,8 @@ Choose how you want to connect first. When deployment finishes, the terminal sho
 
 | Your setup | Choose | Next step |
 | --- | --- | --- |
-| A domain ready for HTTPS | **1** Automatic Caddy | Point your domain to the server, open TCP 80 and 443, then enter a hostname such as `panel.example.org` |
+| A domain ready for HTTPS | **1** Automatic setup | Point the domain to the server and open TCP 80 and 443. A dedicated Caddy is installed only when both ports are free and no proxy is detected |
+| System Nginx | **1** Reuse Nginx | Enter an unused hostname. Use its existing Let's Encrypt certificate or confirm Certbot issuance and renewal. For an existing proxy rule, choose **2** |
 | Caddy already hosts other sites | **1** Reuse Caddy | Enter an unused hostname. Custom host Caddyfile paths are supported. The installer verifies ownership, backs up the file and reloads Caddy gracefully |
 | Nginx or a custom proxy | **2** Manual proxy | Set up HTTPS on the same host, forward requests to `127.0.0.1:7777`, then enter the hostname in the menu |
 | No domain yet | **3** Public HTTP | Restrict TCP 7777 to your IP before you confirm. Open the full URL printed in the terminal |

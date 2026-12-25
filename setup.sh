@@ -5,7 +5,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 repo=shinkumiyo/azure-100-console
 rev=fd609f0422c825ab402e7a9fd0dfbe4485363ecd
-checksum=ff9c4d927d2a42473de480e6b3da1b9f6e8468f67b3991e4be84952796f0c94c
+checksum=9d41ba9ee723e074b0cf30fc19bb60ef9dc1850ed57fa2934df26f87fad5be15
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -30,17 +30,20 @@ native() {
 }
 
 docker_packages() {
-    if has docker && has git && has curl && has python3; then return; fi
+    if has docker && has git && has curl && has python3 && has ss; then return; fi
     set -- ca-certificates git python3
     has curl || set -- "$@" curl
     if has apt-get; then
+        has ss || set -- "$@" iproute2
         has docker || set -- "$@" docker.io
         apt-get update
         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove "$@"
     elif has apk; then
+        has ss || set -- "$@" iproute2
         has docker || set -- "$@" docker
         apk add --no-cache "$@"
     elif has dnf; then
+        has ss || set -- "$@" iproute
         if ! has docker; then
             if dnf -q list --available docker-ce >/dev/null 2>&1; then
                 set -- "$@" docker-ce docker-ce-cli containerd.io docker-buildx-plugin
@@ -50,10 +53,11 @@ docker_packages() {
         fi
         dnf install -y "$@"
     elif has zypper; then
+        has ss || set -- "$@" iproute2
         has docker || set -- "$@" docker
         zypper --non-interactive install "$@"
     elif has pacman; then
-        set -- ca-certificates git curl python
+        set -- ca-certificates git curl python iproute2
         has docker || set -- "$@" docker
         pacman -S --needed --noconfirm "$@"
     else

@@ -186,6 +186,8 @@ def install_menu(src, rev):
     check_menu()
     atomic(HOME / "console.py", (src / "deploy/console.py").read_text())
     atomic(HOME / "shared_caddy.py", (src / "deploy/shared_caddy.py").read_text())
+    atomic(HOME / "host_proxy.py", (src / "deploy/host_proxy.py").read_text())
+    atomic(HOME / "nginx-location.conf", (src / "deploy/nginx-location.conf").read_text())
     atomic(HOME / "upgrade.py", (src / "deploy/upgrade.py").read_text())
     atomic(MENU, (src / "deploy/docker_manager.py").read_text(), 0o700)
     atomic(PROFILE, (src / "deploy/az100-menu.sh").read_text(), 0o755)

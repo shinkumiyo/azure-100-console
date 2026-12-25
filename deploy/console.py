@@ -104,8 +104,12 @@ def external_caddy(busy):
     return None
 
 
-def ports():
-    return output("ss", "-Hlntp", "( sport = :80 or sport = :443 )")
+def proxy_helper():
+    return runpy.run_path(str(Path(__file__).with_name("host_proxy.py")))
+
+
+def proxy_plan():
+    return proxy_helper()["detect"](output, system_caddy, external_caddy)
 
 
 def access(first=False):
@@ -114,23 +118,19 @@ def access(first=False):
     if first:
         import termios
         termios.tcflush(0, termios.TCIFLUSH)
-    busy = ports()
-    has_sys_caddy = system_caddy()
-    ext_caddy = None if has_sys_caddy else external_caddy(busy)
-    if has_sys_caddy:
-        print("检测到系统 Caddy。将备份配置并复用现有服务。")
-    elif ext_caddy:
-        print(f"检测到已有 Caddy（{ext_caddy['config']}）。")
-        print("选 1 检查并复用现有服务。域名冲突或无法安全重载时会停止。")
-    elif busy:
-        print("80 / 443 监听情况")
-        for line in busy.splitlines():
-            print(" ", line[:160])
-        print("如已有其他网站，请选 2 接入现有代理。")
+    kind, name, ext_caddy = proxy_plan()
+    print("  检测结果  " + name)
+    if ext_caddy:
+        print("  配置文件  " + ext_caddy["config"])
+    if kind == "manual":
+        print("  不安装其他代理。请用原管理工具配置证书和反代，转发至 http://127.0.0.1:7777。")
     print("\n  " + paint("1;36", "配置访问方式"))
     rule()
-    label = "复用现有 Caddy · 自动 HTTPS" if has_sys_caddy or ext_caddy else "Caddy 自动 HTTPS"
-    print("  " + paint("1;36", "[1]") + "  " + label)
+    if kind != "manual":
+        label = {"nginx": "复用 Nginx · 现有证书或 Certbot",
+                 "new": "安装面板专用 Caddy · 自动 HTTPS",
+                 "owned": "配置面板专用 Caddy"}.get(kind, "复用现有 Caddy · 自动 HTTPS")
+        print("  " + paint("1;36", "[1]") + "  " + label)
     print("  " + paint("1;36", "[2]") + "  接入已有 HTTPS 反向代理")
     print("  " + paint("1;31", "[3]") + "  公网 HTTP · 7777（明文）")
     print("  [0]  " + ("暂不开放，仅限本机（默认）" if first else "返回上一级"))
@@ -146,6 +146,9 @@ def access(first=False):
         return False
     if choice not in ("1", "2"):
         raise ValueError("请选择 0 到 3")
+    if kind == "manual" and choice == "1":
+        print("未安装新代理。请先配置现有反代，完成后选 2。")
+        return None
     if choice == "2":
         print("更换域名前请先解绑 Passkey。请确认域名已解析到本机，并由现有反向代理监听 80 / 443。")
         if ext_caddy:
@@ -153,11 +156,15 @@ def access(first=False):
             print("  <你的域名> {\n      reverse_proxy 127.0.0.1:7777 {\n          header_up -X-Forwarded-Ssl\n          header_up -X-Forwarded-Protocol\n          header_up -X-Real-IP\n      }\n  }")
         else:
             print("请先在本机代理配置 HTTPS → http://127.0.0.1:7777，保留 Host 并覆盖 X-Forwarded-Proto 和 X-Forwarded-For。")
-    elif has_sys_caddy or ext_caddy:
+    elif kind == "nginx":
+        print("请输入已解析到本机的新域名。已配置反代的域名请选 2。")
+    elif kind in ("shared", "system"):
         print("输入一个已解析到本机的新域名。将自动备份、添加独立站点并验证 HTTPS。")
     else:
         print("更换域名前请先解绑 Passkey。请确保域名已解析，TCP 80、443 可用。")
     host = input("  面板域名（0 返回） > ").strip()
+    if choice == "1":
+        choice = "auto:" + kind
     return (choice, host) if host not in ("", "0") else False
 
 
@@ -206,11 +213,24 @@ def site(mode, host, template, root):
     """Use one reversible site block for system and custom host installations."""
     marker = root / "managed-site"
     record = root / "managed-caddy-path"
-    if mode != "1" and not marker.exists():
+    nginx = (root / "managed-nginx").exists()
+    if mode != "1" and not mode.startswith("auto:") and not marker.exists() and not nginx:
         yield mode
         return
-    standard = system_caddy()
-    external = None if standard else external_caddy(ports())
+    kind, label, external = proxy_plan()
+    if mode.startswith("auto:"):
+        if mode != "auto:" + kind:
+            raise RuntimeError("代理服务发生变化，请重新选择访问方式。")
+        mode = "1"
+    if kind == "manual":
+        raise RuntimeError(label + "，未安装或修改代理。请用原管理工具配置后选 2。")
+    if (nginx and kind != "nginx") or (marker.exists() and kind not in ("shared", "system")):
+        raise RuntimeError("原反代未运行或已发生变化，未修改任何站点。")
+    if kind == "nginx":
+        with proxy_helper()["nginx_site"](mode, host, root) as result:
+            yield result
+        return
+    standard = kind == "system"
     shared = None
     if external:
         shared = runpy.run_path(str(Path(__file__).with_name("shared_caddy.py")))["SharedCaddy"](external)

@@ -32,7 +32,7 @@ class MenuTests(unittest.TestCase):
     def test_access_retries_bad_input_and_returns_on_success(self):
         apply = Mock(side_effect=[ValueError("Invalid"), None])
         with patch.object(console.sys.stdin, "isatty", return_value=True), \
-             patch.object(console, "output", return_value=""), \
+             patch.object(console, "proxy_plan", return_value=("new", "", None)), \
              patch.object(console, "show") as show, patch("builtins.print"), \
              patch("builtins.input", side_effect=["3", "", "1", "invalid", "1", "panel.example.org", "0"]):
             console.access_menu(False, "env", apply)
@@ -64,7 +64,7 @@ class MenuTests(unittest.TestCase):
                 result = stat(path, *args, **kwargs)
                 return Mock(st_uid=0, st_mode=result.st_mode & ~0o022)
 
-            with patch.object(console, "system_caddy", return_value=True), \
+            with patch.object(console, "proxy_plan", return_value=("system", "Caddy", None)), \
                  patch.object(console, "CADDY", cfg), patch.object(console, "output", return_value="caddy"), \
                  patch.object(console, "put", side_effect=replace), patch.object(Path, "stat", owned), \
                  patch.object(subprocess, "run", return_value=Mock(returncode=1)) as run:
