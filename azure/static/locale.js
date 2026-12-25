@@ -1,6 +1,16 @@
 (() => {
     "use strict";
     const dict = {
+    "自定义初始化脚本": "Custom initialization script",
+    "自定义初始化脚本（Base64）": "Custom initialization script (Base64)",
+    "暂无本区实时报价": "Live prices are unavailable for this region",
+    "所示价格仅供参考": "Displayed prices are estimates",
+    "可刷新": "Refresh available",
+    "折叠": "Collapse",
+    "取消置顶": "Unpin",
+    "置顶": "Pin",
+    "复制新 IP": "Copy new IP",
+    "任务已中断": "Task interrupted",
     "请在 Telegram 查收验证码。": "Check Telegram for your binding code.",
     "验证码无效或已过期，请重新发送。": "The code is invalid or expired. Request a new one.",
     "请至少选择一种通知。": "Select at least one event.",
