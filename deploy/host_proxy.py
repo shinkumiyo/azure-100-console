@@ -185,7 +185,7 @@ def nginx_site(mode, host, root):
     try:
         new = None
         if mode == "1":
-            if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host):
+            if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})", host):
                 raise ValueError("请输入完整域名。")
             if existing_domain(dump.replace(old.decode(), "", 1) if old else dump, host):
                 raise RuntimeError("Nginx 已有同名或通配符站点。已做好反代请选 2，否则请换一个域名。")

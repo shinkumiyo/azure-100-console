@@ -89,7 +89,7 @@
         <li data-en="Select the original RAR without extracting it. Enter the backup password and preview the subscriptions and plans.">选择原始 RAR 文件，无需解压。输入导出时的备份密码，点击「预览备份」，核对订阅和成本规划数量。</li>
         <li data-en="Verify with the new panel's administrator account and confirm within five minutes. Then sync your instances.">使用新面板的管理员身份验证，在 5 分钟内确认恢复。恢复后到「实例管理」同步实例。</li>
     </ol>
-    {% if storage.accounts %}
+    {% if storage.has_data|default(storage.accounts) %}
     <p class="small text-body-secondary mt-2">当前已有订阅、成本规划或任务记录。为防止覆盖，只能在空面板恢复。</p>
     {% else %}
     <form id="migration-form" method="post" action="{{ url_for('import_migration') }}" enctype="multipart/form-data">

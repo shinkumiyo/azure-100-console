@@ -91,9 +91,11 @@ def rotate(panel, key_path, db_path, new_key):
                 raise ValueError("invalid receipt cache")
             for item in items:
                 raw = item.pop("password", None)
-                value = item.get("password_enc") or raw
-                if value:
-                    item["password_enc"] = new.encrypt(old.decrypt(value))
+                enc = item.get("password_enc")
+                if enc:
+                    item["password_enc"] = new.encrypt(old.decrypt(enc))
+                elif raw:
+                    item["password_enc"] = new.encrypt(str(raw))
             cached.payload_json = json.dumps(items, ensure_ascii=False)
         panel.AdminSession.query.delete()
         panel.OperationGrant.query.delete()

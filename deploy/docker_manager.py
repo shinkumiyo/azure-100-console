@@ -91,7 +91,7 @@ def setup_access(first=False):
 
 def domain(value):
     host = value.strip().lower()
-    require(len(host) <= 253 and re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host),
+    require(len(host) <= 253 and re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})", host),
             "域名不能包含协议、端口或路径")
     return host
 
@@ -146,14 +146,26 @@ def cli(image, *args, capture=False):
 
 def ready(host="", tls=False):
     until = time.monotonic() + (130 if tls else 40)
+    last_reason = ""
     while time.monotonic() < until:
         try:
             if tls:
-                headers = run("curl", "--noproxy", "*", "-s", "--max-time", "4",
-                              "--resolve", host + ":443:127.0.0.1", "-D", "-", "-o", "/dev/null",
-                              "https://" + host + "/", capture=True)
-                if "x-console-entry: required" in headers.lower():
+                ca_bundle = os.environ.get("CURL_CA_BUNDLE", "").strip()
+                cmd = ["curl", "--noproxy", "*", "-sS", "--max-time", "4",
+                       "--resolve", host + ":443:127.0.0.1", "-D", "-", "-o", "/dev/null"]
+                if ca_bundle and Path(ca_bundle).is_file():
+                    cmd += ["--cacert", ca_bundle]
+                cmd.append("https://" + host + "/")
+                res = subprocess.run(cmd, text=True, capture_output=True)
+                if res.returncode == 0 and "x-console-entry: required" in res.stdout.lower():
                     return
+                if res.returncode == 0:
+                    first = res.stdout.splitlines()[0] if res.stdout.splitlines() else "empty"
+                    last_reason = f"status={first[:64]}"
+                else:
+                    err = (res.stderr or "").strip().splitlines()
+                    msg = err[-1][:100] if err else ""
+                    last_reason = f"curl={res.returncode}" + (f" ({msg})" if msg else "")
             else:
                 with contextlib.closing(http.client.HTTPConnection("127.0.0.1", 7777, timeout=3)) as conn:
                     headers = {"Host": host, "X-Forwarded-Proto": "https"} if host else {}
@@ -161,10 +173,12 @@ def ready(host="", tls=False):
                     res = conn.getresponse()
                     if res.status == 404 and res.getheader("X-Console-Entry") == "required":
                         return
-        except (OSError, http.client.HTTPException, subprocess.CalledProcessError):
-            pass
+                    last_reason = f"http={res.status}"
+        except (OSError, http.client.HTTPException, subprocess.CalledProcessError) as exc:
+            last_reason = type(exc).__name__
         time.sleep(1)
-    raise RuntimeError("无法验证 HTTPS 证书或面板安全入口" if tls else "面板启动检查失败")
+    detail = f"（{last_reason}）" if last_reason else ""
+    raise RuntimeError(("无法验证 HTTPS 证书或面板安全入口" if tls else "面板启动检查失败") + detail)
 
 
 def build(src, rev):

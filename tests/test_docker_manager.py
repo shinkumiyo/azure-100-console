@@ -100,3 +100,28 @@ class ContainerOwnershipTests(unittest.TestCase):
             for role in (dm.NAME, dm.PROXY):
                 with self.assertRaises(RuntimeError):
                     dm.owned(role, role)
+
+    def test_domain_accepts_punycode_tld(self):
+        self.assertEqual(dm.domain("Panel.XN--FIQS8S"), "panel.xn--fiqs8s")
+
+    def test_ready_tls_passes_cacert_and_reports_last_reason(self):
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as td:
+            ca = Path(td) / "root.crt"
+            ca.write_text("cert")
+            seen = []
+
+            def fake_run(cmd, text=True, capture_output=True):
+                seen.append(cmd)
+                return subprocess.CompletedProcess(cmd, 60, "", "curl: (60) SSL certificate problem")
+
+            with patch.dict(os.environ, CURL_CA_BUNDLE=str(ca)), \
+                 patch.object(dm.subprocess, "run", side_effect=fake_run), \
+                 patch.object(dm.time, "monotonic", side_effect=[0, 0, 200]), \
+                 patch.object(dm.time, "sleep"):
+                with self.assertRaises(RuntimeError) as ctx:
+                    dm.ready("panel.example.test", tls=True)
+            self.assertIn("--cacert", seen[0])
+            self.assertIn(str(ca), seen[0])
+            self.assertIn("curl=60", str(ctx.exception))

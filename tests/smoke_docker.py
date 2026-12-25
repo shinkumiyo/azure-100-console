@@ -42,7 +42,12 @@ def check():
     cfg = dm.caddyfile("panel.example.test").replace("    reverse_proxy", "    tls internal\n    reverse_proxy")
     ca = dm.HOME / "certs/caddy/pki/authorities/local/root.crt"
     with patch.object(dm, "caddyfile", return_value=cfg), patch.dict(os.environ, CURL_CA_BUNDLE=str(ca)):
-        dm.configure("1", "panel.example.test")
+        try:
+            dm.configure("1", "panel.example.test")
+        except BaseException:
+            print("CA exists:", ca.is_file())
+            subprocess.run(["docker", "logs", "--tail", "30", dm.PROXY], check=False)
+            raise
     assert "AZURE_MANAGER_BIND" not in dm.config()
     assert dm.owned(dm.PROXY, dm.PROXY)["State"]["Running"]
     assert dm.config()["AZURE_MANAGER_ENTRY"] == entry

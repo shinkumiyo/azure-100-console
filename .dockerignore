@@ -11,6 +11,6 @@
 !azure/static/*.png
 !azure/static/*.ico
 !azure/static/*.svg
-!azure/static/monzo_coin.m4a
+!azure/static/coin.m4a
 !azure/static/vendor/
 !azure/static/vendor/**

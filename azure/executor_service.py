@@ -22,7 +22,7 @@ import uuid
 import sqlite3
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import security_policy
@@ -292,22 +292,33 @@ def verify_and_consume_sqlite(db_path, req, now=None, executor_db_path=None):
                 int(pol["daily_create_limit"] or 10) if pol else 10,
             )
             requested = len(req["params"]["names"])
+            cred_rows = cred_conn.execute(
+                "SELECT id FROM credential WHERE lower(subscription_id) = ?",
+                (req["subscription_id"].lower(),),
+            ).fetchall()
+            cred_ids = [int(r["id"]) for r in cred_rows] or [req["credential_id"]]
             log_conn = exec_conn if exec_conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='operation_log'"
             ).fetchone() else web_conn
-            active = log_conn.execute(
-                "SELECT COUNT(*) FROM operation_log WHERE credential_id = ? "
-                "AND action = '创建 VM' AND status IN ('排队中', '执行中')",
-                (req["credential_id"],),
-            ).fetchone()[0]
+            active = sum(
+                log_conn.execute(
+                    "SELECT COUNT(*) FROM operation_log WHERE credential_id = ? "
+                    "AND action = '创建 VM' AND status IN ('排队中', '执行中')",
+                    (cid,),
+                ).fetchone()[0]
+                for cid in cred_ids
+            )
             if active + requested > max_cc:
                 raise ExecutorError(f"Concurrent create limit exceeded ({max_cc})", 429)
             day_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0).strftime("%Y-%m-%d %H:%M:%S")
-            today = log_conn.execute(
-                "SELECT COUNT(*) FROM operation_log WHERE credential_id = ? "
-                "AND action = '创建 VM' AND created_at >= ? AND status != '中断'",
-                (req["credential_id"], day_start),
-            ).fetchone()[0]
+            today = sum(
+                log_conn.execute(
+                    "SELECT COUNT(*) FROM operation_log WHERE credential_id = ? "
+                    "AND action = '创建 VM' AND created_at >= ? AND status != '中断'",
+                    (cid, day_start),
+                ).fetchone()[0]
+                for cid in cred_ids
+            )
             if today + requested > daily_cap:
                 raise ExecutorError(f"Daily create limit exceeded ({daily_cap})", 429)
 
@@ -531,6 +542,16 @@ def _default_azure_handler(req):
         elif op == "vm_create":
             names = list(p["names"])
             log_ids = []
+            os_meta = panel.function.IMAGES.get(p["os"], {})
+            os_family = os_meta.get("os_family", "linux")
+            os_label = os_meta.get("label", p["os"])
+            created_now = datetime.now(timezone.utc)
+            created_epoch = created_now.timestamp()
+            created_str = panel.format_local_datetime(created_now)
+            expires_str = panel.format_local_datetime(
+                datetime.fromtimestamp(created_epoch + panel.DEPLOY_RECEIPT_RETENTION_SECONDS, timezone.utc),
+                date_format="%m-%d %H:%M",
+            )
             for name in names:
                 username, password = panel.generate_vm_credentials()
                 op_args = (
@@ -550,16 +571,39 @@ def _default_azure_handler(req):
                     "with_ipv6": bool(p.get("with_ipv6", False)),
                     "nsg_ports": p.get("nsg_ports"),
                 }
+
+                def _save_receipt_before_start(lid, _name=name, _user=username, _pw=password, _extra=extra_kwargs):
+                    panel._save_deploy_receipt(record.id, {
+                        "log_id": lid,
+                        "subscription_id": record.subscription_id,
+                        "subscription_account": record.account,
+                        "resource_group": _name,
+                        "name": _name,
+                        "username": _user,
+                        "password": _pw,
+                        "location": p["location"],
+                        "size": p["size"],
+                        "os": p["os"],
+                        "os_label": os_label,
+                        "os_family": os_family,
+                        "disk_gb": int(p["disk"]),
+                        "quote_monthly": "",
+                        "balance_after": "",
+                        "created_at": created_str,
+                        "created_epoch": created_epoch,
+                        "retention_days": panel.DEPLOY_RECEIPT_RETENTION_DAYS,
+                        "expires_at": expires_str,
+                        "remaining_days": panel.DEPLOY_RECEIPT_RETENTION_DAYS,
+                        "status": "排队中",
+                        "billing_bound": False,
+                        **_extra,
+                    })
+
                 log_id = panel.queue_operation(
                     record, "创建 VM", name, panel.create_vm_operation, op_args, extra_kwargs,
+                    on_queued=_save_receipt_before_start,
                 )
                 log_ids.append(log_id)
-                panel._save_deploy_receipt(record.id, {
-                    "log_id": log_id, "subscription_id": record.subscription_id,
-                    "subscription_account": record.account, "resource_group": name, "name": name,
-                    "username": username, "password": password, "location": p["location"],
-                    "size": p["size"], "os": p["os"], "disk_gb": p["disk"], **extra_kwargs,
-                })
             return {"operation_ids": log_ids}
         else:
             raise ExecutorError("Unsupported operation", 400)

@@ -2166,7 +2166,7 @@ def operation_busy(error):
     return redirect(url_for("operation_logs"))
 
 
-def queue_operation(credential_record, action, target, operation, args, kwargs=None):
+def queue_operation(credential_record, action, target, operation, args, kwargs=None, on_queued=None):
     with operation_lock:
         identity = (vm_cache_signature(credential_record), credential_record.auth_type)
         current = Credential.query.filter_by(id=credential_record.id).populate_existing().first()
@@ -2205,6 +2205,8 @@ def queue_operation(credential_record, action, target, operation, args, kwargs=N
         if previous.filter(OperationLog.action == action, OperationLog.created_at > cutoff).first():
             raise pacing.CloudBusy(f"{target} 已提交过相同操作，间隔至少 {cooldown} 秒。")
         log_id = create_operation_log(credential_record, action, target)
+    if on_queued is not None:
+        on_queued(log_id)
     try:
         task_executor.submit(run_operation, log_id, credential_record.id, operation, args, kwargs, identity)
     except Exception as error:
@@ -2477,10 +2479,10 @@ def build_student_quota_summary(availability, curated_rows, spot_bargains, is_fu
 
 
 def resolve_custom_coin_sound_url():
-    """Return static URL if user placed custom monzo_coin.(mp3|wav|m4a|ogg) in azure/static/."""
+    """Return static URL if user placed custom coin.(mp3|wav|m4a|ogg|webm) in azure/static/."""
     static_dir = app.static_folder or ""
     for ext in ("mp3", "wav", "m4a", "ogg", "webm"):
-        fname = f"monzo_coin.{ext}"
+        fname = f"coin.{ext}"
         if os.path.isfile(os.path.join(static_dir, fname)):
             return url_for("static", filename=fname)
     return ""
@@ -2834,6 +2836,8 @@ def storage_summary():
     cache_bytes = db.session.query(db.func.sum(db.func.length(db.cast(ApiCache.payload_json, db.LargeBinary)))).scalar() or 0
     revision = Path(__file__).resolve().parents[1] / "REVISION"
     version = revision.read_text().strip()[:10] if revision.is_file() else os.getenv("AZ100_REVISION", "dev")[:10]
+    accounts_count = Credential.query.count()
+    has_data = bool(accounts_count or SubscriptionPlan.query.first() or OperationLog.query.first())
     return dict(engine=db.engine.dialect.name, enabled=bool(path), backups=backups,
                 uptime=int((time.monotonic() - PROCESS_STARTED) / 60), version=version,
                 interrupted=OperationLog.query.filter_by(status="中断").count(),
@@ -2842,7 +2846,7 @@ def storage_summary():
                 isolated=executor_client is not None,
                 cache_size=f"{cache_bytes / 1048576:.2f} MB",
                 size=f"{path.stat().st_size / 1048576:.2f} MB" if path else "—",
-                rows=ApiCache.query.count(), accounts=Credential.query.count())
+                rows=ApiCache.query.count(), accounts=accounts_count, has_data=has_data)
 
 
 @app.route("/settings", methods=["GET", "POST"])
@@ -3256,6 +3260,9 @@ def create_vm(credential_id):
                             if item["log_id"] in ids and item["subscription_id"] == credential_record.subscription_id]
                 for item in receipts:
                     item["status_url"] = url_for("vm_create_status", credential_id=credential_id, operation_id=item["log_id"])
+                    item["receipt_url"] = url_for("create_vm", credential_id=credential_id, receipt=item["log_id"])
+                    item["logs_url"] = url_for("operation_logs", credential_id=credential_id)
+                    item["vms_url"] = url_for("vm_list", credential_id=credential_id)
                 return jsonify(ok=True, receipts=receipts, operation_ids=ids,
                                logs_url=url_for("operation_logs", credential_id=credential_id),
                                vms_url=url_for("vm_list", credential_id=credential_id)), 202
@@ -3664,9 +3671,24 @@ def _dispatch_vm_op(op_name, action_key, action_label, credential_record, resour
     params = dict(params, operation=op_name)
     grant_token = (request.form.get("grant_token") or request.headers.get("X-Action-Grant") or "").strip()
     if executor_client is not None:
-        allowed_pol, pol_err, pol_status = check_policy_allows_action(action_key, credential_record.subscription_id, resource)
+        effective_action = "open_ports" if op_name == "vm_nsg" and str(params.get("nsg_mode") or "").strip().lower() == "all" else action_key
+        allowed_pol, pol_err, pol_status = check_policy_allows_action(effective_action, credential_record.subscription_id, resource)
         if not allowed_pol:
             _abort_auth_error(pol_err, pol_status)
+        if action_requires_reauth(effective_action) and not grant_token:
+            if auth_mode_for(current_user) == "passkey":
+                _abort_auth_error("已绑定 Passkey，请完成 Passkey 验证后再执行此操作。", 403)
+            ok, msg = verify_inline_factors(
+                current_user, effective_action,
+                password=request.form.get("admin_password", ""),
+                code=request.form.get("otp", "").strip(),
+            )
+            if not ok:
+                _abort_auth_error(msg, 403)
+            grant_token = issue_operation_grant(
+                current_user, session_digest(), credential_record.id,
+                credential_record.subscription_id, effective_action, resource, params,
+            )
         try:
             reply = executor_client.dispatch(
                 op_name, current_user.id, credential_record.id, credential_record.subscription_id,

@@ -593,3 +593,104 @@ class SecurityHardeningTests(unittest.TestCase):
                 with console.site("2", "a.example.com", lambda h: "{\n    admin off\n}\n" + h + " {\n    respond ok\n}\n", root) as mode:
                     self.assertEqual(mode, "2")
                 self.assertEqual(caddy.read_text(encoding="utf-8"), "beta.example.com {\n    respond ok\n}\n")
+
+    def test_createvm_presets_nested_inside_form_grid(self):
+        html = (ROOT / "azure" / "templates" / "createvm.html").read_text(encoding="utf-8")
+        form_start = html.index('id="create-vm-form"')
+        grid_start = html.index('<div class="row app-form-grid">', form_start)
+        preset_pos = html.index('id="preset-list"', form_start)
+        self.assertGreater(preset_pos, grid_start)
+
+    def test_coin_sound_resolution_uses_coin_name(self):
+        with app_module.app.test_request_context("/"):
+            url = app_module.resolve_custom_coin_sound_url()
+        self.assertEqual(url, "/static/coin.m4a")
+
+    def test_storage_summary_flags_has_data_when_only_logs_exist(self):
+        with app_module.app.app_context():
+            app_module.OperationLog.query.delete()
+            app_module.SubscriptionPlan.query.delete()
+            app_module.Credential.query.delete()
+            app_module.db.session.add(app_module.OperationLog(
+                account="old", action="创建 VM", target="rg-old", status="成功"
+            ))
+            app_module.db.session.commit()
+            summary = app_module.storage_summary()
+            self.assertEqual(summary["accounts"], 0)
+            self.assertTrue(summary["has_data"])
+
+    def test_key_rotation_handles_legacy_plaintext_receipt(self):
+        import json as _json
+        from credential_security import CredentialCipher
+        import key_rotation
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            key_path = td_path / ".master-key"
+            old_key = "old-test-key-" + "x" * 32
+            new_key = "new-test-key-" + "y" * 32
+            key_path.write_text(old_key + "\n", encoding="utf-8")
+            with app_module.app.app_context():
+                db_path = Path(app_module.sqlite_path())
+                orig_cipher = app_module.credential_cipher
+                try:
+                    app_module.credential_cipher = CredentialCipher(old_key)
+                    app_module.SecurityProfile.query.update({"otp": None})
+                    app_module.Credential.query.delete()
+                    app_module.OperationLog.query.delete()
+                    app_module.TelegramSettings.query.delete()
+                    app_module.User.query.update({"default_vm_script": ""})
+                    app_module.ApiCache.query.filter_by(key="deploy_receipts:99").delete()
+                    app_module.db.session.add(app_module.ApiCache(
+                        key="deploy_receipts:99",
+                        payload_json=_json.dumps([{"log_id": 1, "password": "legacy-plain-password"}]),
+                        created_epoch=0.0,
+                    ))
+                    app_module.db.session.commit()
+                    with patch.object(key_rotation, "finish_pending"):
+                        key_rotation.rotate(app_module, key_path, db_path, new_key)
+                    row = app_module.ApiCache.query.filter_by(key="deploy_receipts:99").first()
+                    items = _json.loads(row.payload_json)
+                    self.assertNotIn("password", items[0])
+                    self.assertEqual(CredentialCipher(new_key).decrypt(items[0]["password_enc"]), "legacy-plain-password")
+                finally:
+                    app_module.db.session.rollback()
+                    app_module.credential_cipher = orig_cipher
+                    app_module.ApiCache.query.filter_by(key="deploy_receipts:99").delete()
+                    app_module.db.session.commit()
+
+    def test_executor_quota_counts_across_duplicate_subscription_bindings(self):
+        sub_id = "22222222-3333-4444-5555-666666666666"
+        with app_module.app.app_context():
+            c1 = app_module.Credential(
+                account="dup-1", subscription_id=sub_id, tenant_id=sub_id,
+                client_id=sub_id, auth_type="service_principal",
+            )
+            c1.set_client_secret("s1")
+            c2 = app_module.Credential(
+                account="dup-2", subscription_id=sub_id.upper(), tenant_id=sub_id,
+                client_id=sub_id, auth_type="service_principal",
+            )
+            c2.set_client_secret("s2")
+            app_module.db.session.add_all([c1, c2])
+            app_module.db.session.flush()
+            cid1, cid2 = c1.id, c2.id
+            pol = app_module.get_security_policy()
+            pol.max_concurrent_creates = 2
+            pol.daily_create_limit = 2
+            app_module.db.session.add_all([
+                app_module.OperationLog(credential_id=cid1, account="dup-1", action="创建 VM", target="vm1", status="执行中"),
+                app_module.OperationLog(credential_id=cid2, account="dup-2", action="创建 VM", target="vm2", status="排队中"),
+            ])
+            app_module.db.session.commit()
+            user = app_module.User.query.get(self.user_id)
+            params = {"names": ["vm3"], "location": "eastasia", "size": "Standard_B1s", "custom_sha256": __import__("hashlib").sha256(b"").hexdigest()}
+            grant = app_module.issue_operation_grant(user, "sess-dup", cid1, sub_id, "create_vm", "vm_create", params)
+            db_path = str(app_module.sqlite_path())
+        req = executor_service._validate_request({
+            "op": "vm_create", "user_id": self.user_id, "credential_id": cid1,
+            "subscription_id": sub_id, "resource": "vm_create", "grant_token": grant,
+            "session_digest": "sess-dup", "params": {**params, "custom": ""},
+        })
+        with self.assertRaises(executor_service.ExecutorError) as ctx:
+            executor_service.verify_and_consume_sqlite(db_path, req)
+        self.assertEqual(ctx.exception.status_code, 429)

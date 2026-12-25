@@ -231,6 +231,9 @@ install_release() {
     fi
     trap - ERR
     if [[ $action == 2 ]]; then
+        if systemctl is-active --quiet azure-executor.service || systemctl is-enabled --quiet azure-executor.service 2>/dev/null; then
+            systemctl restart azure-executor.service || echo '警告：azure-executor.service 重启失败，请检查 journalctl -u azure-executor' >&2
+        fi
         echo '面板升级完成。输入 az 打开菜单，选择 3 查看入口。'
         return
     fi
@@ -269,6 +272,15 @@ uninstall_panel() {
     "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" uninstall
     systemctl disable --now "$unit"
     if [[ -f /etc/profile.d/az100-menu.sh ]]; then sh /etc/profile.d/az100-menu.sh remove; fi
+    if [[ -f /etc/systemd/system/azure-executor.service ]]; then
+        if [[ -e /var/lib/azure-exec ]]; then
+            [[ ! -L /var/lib/azure-exec && $(realpath -m /var/lib/azure-exec) == /var/lib/azure-exec ]] || die '路径异常，取消卸载 /var/lib/azure-exec'
+            if mountpoint -q /var/lib/azure-exec; then die '请先检查独立挂载点 /var/lib/azure-exec'; fi
+        fi
+        systemctl disable --now azure-executor.service || true
+        rm -f /etc/systemd/system/azure-executor.service /etc/azure-executor.env
+        rm -rf --one-file-system -- /var/lib/azure-exec
+    fi
     rm -f /etc/systemd/system/azure-manager.service /etc/profile.d/az100-menu.sh
     systemctl daemon-reload
     if [[ -f $root/owns-nginx-snippet ]] && cmp -s "$root/current/nginx-location.conf" /etc/nginx/snippets/azure-manager.conf; then
@@ -279,6 +291,10 @@ uninstall_panel() {
     if grep -Eq '^azure-manager:[^:]*:[1-9][0-9]*:[0-9]+:[^:]*:/var/lib/azure-manager:/usr/sbin/nologin$' /etc/passwd; then
         userdel azure-manager
         if grep -Eq '^azure-manager:[^:]*:[0-9]+:$' /etc/group; then groupdel azure-manager; fi
+    fi
+    if grep -Eq '^azure-exec:[^:]*:[1-9][0-9]*:[0-9]+:[^:]*:/var/lib/azure-exec:/usr/sbin/nologin$' /etc/passwd; then
+        userdel azure-exec
+        if grep -Eq '^azure-exec:[^:]*:[0-9]+:$' /etc/group; then groupdel azure-exec; fi
     fi
     rm -f /usr/local/sbin/az100 /run/lock/azure-manager-install.lock
     echo '面板已卸载。请重新登录 SSH 以清除当前终端的菜单快捷命令。'

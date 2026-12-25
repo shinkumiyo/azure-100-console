@@ -123,10 +123,13 @@ class SharedCaddy:
         addr, port = self.socket
         listeners = subprocess.run(["ss", "-Hlntp", f"sport = :{port}"], text=True,
                                    capture_output=True, check=True, timeout=5).stdout
-        rows = [line for line in listeners.splitlines() if f"{addr}:{port}" in line.split()]
-        if len(rows) != 1 or set(re.findall(r"pid=(\d+)", rows[0])) != {self.pid}:
+        candidates = (addr,) if addr != "localhost" else ("127.0.0.1", "[::1]")
+        matched = [(host_addr, line) for host_addr in candidates
+                   for line in listeners.splitlines() if f"{host_addr}:{port}" in line.split()]
+        if len(matched) != 1 or set(re.findall(r"pid=(\d+)", matched[0][1])) != {self.pid}:
             raise RuntimeError("无法确认现有 Caddy 的本机管理端口，未向其他服务发送配置。")
-        conn = http.client.HTTPConnection(addr, port, timeout=45)
+        target_addr = matched[0][0].strip("[]")
+        conn = http.client.HTTPConnection(target_addr, port, timeout=45)
         try:
             headers = {"Host": self.admin_host, "Content-Type": "application/json"}
             if data is None and not method:
@@ -153,10 +156,11 @@ class SharedCaddy:
         self.previous = self.adapt(before)
         admin = self.previous.get("admin", {})
         self.admin_host = admin.get("listen", "localhost:2019")
-        listen = re.fullmatch(r"(?:localhost|127\.0\.0\.1):(\d+)", self.admin_host)
+        listen = re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\]):(\d+)", self.admin_host)
         if admin.get("disabled") or not listen:
             raise RuntimeError("现有 Caddy 未启用本机重载接口。请选 2 手动接入，无需开放管理端口。")
-        self.socket = ("127.0.0.1", int(listen[1]))
+        host_part = self.admin_host.rpartition(":")[0]
+        self.socket = ("localhost" if host_part == "localhost" else host_part, int(listen[1]))
         if host and host != old_host and claims_host(self.previous, host):
             raise RuntimeError("该域名已由其他站点或通配符使用，请换一个域名。")
         self.next = self.adapt(after)

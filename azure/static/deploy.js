@@ -109,7 +109,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     syncSoundBtn();
 
-    function playMonzoChime() {
+    function playCoinChime() {
         if (coinAudio) {
             coinAudio.play(coinChipEl);
         }
@@ -124,7 +124,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 if (receiptDrawerEl && !receiptDrawerEl.classList.contains("d-none")) {
                     playPrintFinishSound();
                 } else {
-                    playMonzoChime();
+                    playCoinChime();
                 }
             }
         });
@@ -1379,7 +1379,7 @@ document.addEventListener("DOMContentLoaded", function () {
             const chimeSig = [sizeHiddenEl.value, countEl.value, diskEl.value, diskTypeEl.value, ipEl.checked, spotEl.checked, p.monthly_burn.toFixed(2)].join("|");
             if (chimeSig !== lastChimeSig) {
                 lastChimeSig = chimeSig;
-                playMonzoChime();
+                playCoinChime();
             }
         } catch (error) {
             if (version === quoteVersion) {
@@ -1737,7 +1737,7 @@ document.addEventListener("DOMContentLoaded", function () {
         if (coinAudio && typeof coinAudio.playPrintFinish === "function") {
             coinAudio.playPrintFinish();
         } else {
-            playMonzoChime();
+            playCoinChime();
         }
     }
 
@@ -2284,7 +2284,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 previewEl.classList.add("quote-danger");
                 return;
             }
-            playMonzoChime();
+            playCoinChime();
             if (!data.receipts?.length && data.logs_url) {
                 window.location.assign(data.logs_url);
                 return;
