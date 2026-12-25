@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% from '_setup.html' import guide %}
+{% block title %}登录保护 · Azure 100 Console{% endblock %}
+{% block content %}
+<section class="setup-card">
+  {{ guide(2) }}
+  <div class="setup-content" id="setup-protection">
+    <div class="setup-saved"><i class="bi bi-check-circle-fill" aria-hidden="true"></i>
+      <span data-en="Admin account saved">管理员账号已保存</span>
+      <strong translate="no">{{ current_user.username }}</strong>
+    </div>
+    <h1 data-en="Protect your account">为账号添加登录保护</h1>
+    <p data-en="Choose one option now, or set it up later in Settings → Account security.">选择一种登录保护方式，也可以稍后到「系统设置 → 账号安全」中绑定。</p>
+    {% if not passkey_ready %}
+    <div class="setup-warning" role="note">
+      <strong data-en="Set up HTTPS to enable these options">启用 HTTPS 后才能绑定</strong>
+      <div data-en="On your VPS, run az and choose 5 to set up a fixed HTTPS domain. You can skip this step for now.">在 VPS 运行 az，选择 5 配置固定 HTTPS 域名。现在可以先跳过这一步。</div>
+    </div>
+    {% endif %}
+    <form id="factor-settings" method="post" action="{{ url_for('factor') }}">
+      {% if passkey_ready %}
+      <label class="form-label" for="factor-password" data-en="Confirm your new admin password to continue">绑定前，请再次输入刚设置的管理员密码</label>
+      <input type="password" class="form-control" id="factor-password" autocomplete="current-password" required>
+      {% endif %}
+      {% for method, icon, name, en, detail, desc in [
+          ('passkey','fingerprint','注册 Passkey','Register a passkey','用指纹、人脸或设备 PIN 登录，仍可使用密码。','Sign in with your fingerprint, face or device PIN. Password sign-in remains available.'),
+          ('totp','phone','绑定验证器 2FA','Set up an authenticator','每次登录都需要密码和验证器生成的 6 位动态码。','Each sign-in requires your password and a six-digit code from your authenticator.')] %}
+      <button type="submit" value="{{ method }}" class="setup-option" {% if not passkey_ready %}disabled{% endif %}>
+        <i class="bi bi-{{ icon }}" aria-hidden="true"></i>
+        <span><strong data-en="{{ en }}">{{ name }}</strong><small data-en="{{ desc }}">{{ detail }}</small></span>
+        <i class="bi bi-{{ 'chevron-right' if passkey_ready else 'lock' }}" aria-hidden="true"></i>
+      </button>
+      {% endfor %}
+    </form>
+    {% if passkey_ready %}
+    <form id="otp-confirm" method="post" action="{{ url_for('factor') }}" hidden>
+      <p data-en="Scan the QR code or enter the key in your authenticator. Confirm within three minutes.">用验证器扫码或手动输入下方密钥，3 分钟内输入动态码确认。</p>
+      <img width="178" height="178" alt="验证器绑定二维码" id="otp-qr">
+      <code id="otp-key" class="d-block mb-2 text-break"></code>
+      <label class="form-label" for="otp-code" data-en="Six-digit code">6 位动态码</label>
+      <input class="form-control" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" id="otp-code" required>
+      <button type="submit" class="btn btn-primary setup-action" data-en="Confirm and open console">确认绑定并进入面板</button>
+      <button type="button" id="otp-back" class="btn btn-link" data-en="Choose another method">返回选择其他方式</button>
+    </form>
+    <div id="factor-status" role="status" class="small text-danger mt-2"></div>
+    {% endif %}
+    <form method="post" id="skip-protection">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button name="action" value="skip" class="btn {{ 'btn-link' if passkey_ready else 'btn-primary' }} setup-action" data-en="Skip and open console">跳过，进入面板</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

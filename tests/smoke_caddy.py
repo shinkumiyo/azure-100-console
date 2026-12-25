@@ -46,8 +46,11 @@ def check(client, base, entry, username, password):
     page = post("/first-password", page, username=username, password=new, confirm=new)
     assert page.url == base + "/first-password"
     page = post("/first-password", page, username="new-owner", password=new, confirm=new)
-    assert "factor-settings" in page.text and "注册 Passkey" in page.text
-    print("PASS  changed password and opened HTTPS security settings")
+    assert page.url == base + "/first-security" and "factor-settings" in page.text and "注册 Passkey" in page.text
+    assert client.get(base + "/fleet", timeout=6).url == page.url
+    page = post("/first-security", page, action="skip")
+    assert page.url == base + "/"
+    print("PASS  changed username and password, offered HTTPS enrollment, skipped to dashboard")
     page = post("/logout", page)
     page = post("/login", page, username=username, password=password)
     assert page.url == base + "/login" and "用户名或密码错误" in page.text

@@ -3,10 +3,15 @@
 {% block title %}登录 - Azure 100 Console{% endblock %}
 
 {% block content %}
-<section class="auth-panel">
+<section class="auth-panel{% if initial_login %} setup-login{% endif %}">
     <div class="text-center mb-4">
         <img class="auth-logo mb-3" src="{{ url_for('static', filename='azure-100.png') }}?v=3" alt="Azure 100 Console">
+        {% if initial_login %}
+        <h1 class="app-page-title" data-en="Welcome to Azure 100 Console">欢迎使用 Azure 100 Console</h1>
+        <p class="mt-3 mb-0 text-body-secondary small" data-en="Sign in with the temporary credentials printed by the installer. Next, choose your own admin username and password.">请使用安装结束时终端显示的管理员用户名和临时密码登录。下一步，你将设置自己的管理员用户名和密码。</p>
+        {% else %}
         <h1 class="app-page-title">登录</h1>
+        {% endif %}
     </div>
     <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -30,7 +35,7 @@
         {% endif %}
         <button class="btn btn-primary w-100" type="submit">
             <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i>
-            登录
+            {% if initial_login %}<span data-en="Start setup">开始设置</span>{% else %}登录{% endif %}
         </button>
     </form>
     {% if auth_mode == 'passkey' and passkey_ready %}
@@ -39,7 +44,7 @@
     {% endif %}
     <details class="mt-4 small border-top pt-3">
         <summary class="fw-semibold text-primary">忘记密码？</summary>
-        <p class="mt-2 mb-1"><span>在 VPS 终端输入</span> <code>az</code> <span>并选择 4「重置管理员密码」，按提示输入 RESET。</span></p>
+        <p class="mt-2 mb-1"><span>在 VPS 终端输入</span> <code>az</code> <span data-en="and choose 4 to reset the admin password. Enter Y to confirm.">并选择 4「重置管理员密码」，输入 Y 确认。</span></p>
         <p class="text-body-secondary mb-0">终端会显示临时密码。重置会注销所有会话，清除登录限制、Passkey 和验证器绑定。</p>
     </details>
 </section>

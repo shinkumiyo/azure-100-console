@@ -1,0 +1,61 @@
+.auth-panel.setup-login {width:min(460px,100%)}
+.setup-login h1 {font-size:1.35rem}
+.setup-card {
+  display:grid;grid-template-columns:248px minmax(0,1fr);width:min(820px,100%);
+  margin:clamp(4px,4vh,42px) auto;background:#fff;border-radius:22px;overflow:hidden;
+  box-shadow:0 20px 55px #11365b16,0 0 0 1px #1634530a;color:#142945
+}
+.setup-side {
+  display:flex;flex-direction:column;padding:36px 28px;color:#fff;
+  background:radial-gradient(ellipse at 0 100%,#067691 0,transparent 53%),linear-gradient(155deg,#102748,#144a8a)
+}
+.setup-side h2 {font-weight:700;font-size:1.25rem;margin:18px 0 34px}
+.setup-side ol {list-style:none;margin:0;padding:0;display:grid;gap:30px}
+.setup-side li {position:relative;display:flex;align-items:center;gap:12px;color:#d3e1f7}
+.setup-side li:first-child::after {content:"";position:absolute;top:calc(50% + 19px);bottom:calc(-50% - 11px);left:16px;border-left:1px solid #ffffff4f}
+.setup-side b {display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:50%;border:1px solid #ffffff63}
+.setup-side .current {color:#fff}
+.setup-side .current b {background:white;color:#1157aa}
+.setup-side .done b {background:#a4f6e0;color:#075e52;border:none}
+.setup-side small {display:block;font-size:.78rem;color:#c0d8fa;margin-top:3px}
+.setup-side p {margin:auto 0 0;padding-top:40px;font-size:.83rem;line-height:1.7;color:#dbedf9}
+.setup-recovery {display:block;width:min(530px,100%)}
+.setup-content {padding:clamp(24px,4vw,42px);min-width:0;align-self:center}
+.setup-content h1 {font-size:1.55rem;font-weight:750;letter-spacing:-.025em;margin:0 0 10px}
+.setup-content p,.setup-content small,.setup-content li {color:#556782;line-height:1.6}
+.setup-content p {font-size:.94rem;margin-bottom:20px}
+.setup-content .form-label {display:block;font-size:.9rem;font-weight:650;margin:16px 0 6px}
+.setup-content .form-control {min-height:44px;border:1px solid #c9d6e5;border-radius:10px}
+.setup-content small {display:block;margin-top:5px;font-size:.82rem}
+.setup-secret {position:relative}
+.setup-secret input {padding-right:46px}
+.setup-secret button {position:absolute;right:1px;top:1px;height:42px;width:42px;background:none;border:0;color:#456081}
+.setup-content ul {margin:10px 0 0;padding:0;list-style:none}
+.setup-content li {font-size:.82rem;display:flex;align-items:baseline;gap:7px}
+.setup-content li::before {content:"○";color:#7891af}
+.setup-content .passed,.setup-content .passed::before {color:#00765e}
+.setup-content .passed::before {content:"✓"}
+.setup-action {width:100%;min-height:45px;border-radius:10px;margin-top:22px;display:flex;align-items:center;justify-content:center;gap:10px}
+.setup-content .btn-primary {background:#115bbd;border-color:#115bbd;color:white}
+.setup-content .btn-primary:hover {background:#0d4897}
+.setup-saved {display:flex;flex-wrap:wrap;align-items:center;gap:7px;color:#08715c;margin-bottom:18px;font-size:.86rem;overflow-wrap:anywhere}
+.setup-option {display:flex;text-align:left;align-items:center;gap:14px;border:1px solid #d2dfef;border-radius:12px;width:100%;padding:16px;background:#fff;margin-top:12px;color:#142945}
+.setup-option:disabled {background:#f5f8fb;color:#53657c;cursor:not-allowed}
+.setup-option:enabled:hover {background:#f2f8ff;border-color:#2973ce}
+.setup-option i:first-child {font-size:1.6rem;color:#1763bf}
+.setup-option span {flex:1}
+.setup-warning {padding:12px 15px;background:#fff6df;border-radius:10px;color:#704900;font-size:.88rem}
+.setup-warning div {margin-top:4px}
+#setup-protection #otp-confirm {text-align:center}
+#setup-protection #otp-qr {display:block;margin:auto;max-width:100%;height:auto}
+#setup-protection #otp-code {letter-spacing:.3em;text-align:center}
+@media(max-width:700px) {
+  .setup-card {display:block;margin:0 auto;border-radius:16px}
+  .setup-side {padding:17px 18px}
+  .setup-side h2,.setup-side p,.setup-side img,.setup-side li:first-child::after {display:none}
+  .setup-side ol {grid-template-columns:1fr 1fr;gap:12px;font-size:.84rem}
+  .setup-side li {gap:8px}
+  .setup-content {padding:22px 18px}
+  .setup-content h1 {font-size:1.32rem}
+  .setup-content .form-control {font-size:16px}
+}

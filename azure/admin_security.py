@@ -17,7 +17,7 @@ import qrcode.image.svg
 from fido2.server import Fido2Server
 from fido2.webauthn import (AttestedCredentialData, PublicKeyCredentialRpEntity,
                             PublicKeyCredentialUserEntity, UserVerificationRequirement)
-from flask import abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import abort, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 
 
@@ -62,6 +62,7 @@ def install(panel):
         user_id = db.Column(db.Integer, primary_key=True)
         must_change = db.Column(db.Boolean, nullable=False, default=False)
         must_rename = db.Column(db.Boolean, nullable=False, default=False)
+        setup_pending = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
         otp = db.Column(db.Text)
         last_step = db.Column(db.Integer, nullable=False, default=-1)
         passkey = db.Column(db.LargeBinary)
@@ -115,7 +116,9 @@ def install(panel):
         if request.endpoint not in ("login", "system_settings"):
             return {}
         user = current_user if current_user.is_authenticated else User.query.first()
-        return dict(auth_mode=mode(user) if user else "none", passkey_ready=factor_management_ready(origin))
+        p = profile(user) if user else None
+        return dict(auth_mode="totp" if p and p.otp else "passkey" if p and p.passkey else "none",
+                    initial_login=bool(p and p.must_rename), passkey_ready=factor_management_ready(origin))
 
     def gate():
         if entry and not origin and request.host.split(":")[0].lower() not in ("127.0.0.1", "localhost"):
@@ -145,6 +148,10 @@ def install(panel):
                 if request.is_json or request.headers.get("X-CSRFToken"):
                     return jsonify(error="请先修改临时密码"), 403
                 return redirect(url_for("first_password"))
+            if p and p.setup_pending and request.endpoint not in ("first_security", "factor"):
+                if request.is_json or request.headers.get("X-CSRFToken"):
+                    return jsonify(error="请先选择登录保护方式，或跳过此步骤。"), 403
+                return redirect(url_for("first_security"))
 
     # Verify the entry before CSRF or any handler can expose the login page.
     app.before_request_funcs.setdefault(None, []).insert(0, gate)
@@ -155,31 +162,50 @@ def install(panel):
         p = profile(current_user)
         if not p or not p.must_change:
             return redirect(url_for("index"))
+        initial = p.must_rename or p.setup_pending
+        error = None
         username = "" if p.must_rename else current_user.username
         if request.method == "POST":
             username = request.form.get("username", username).strip()
             password = request.form.get("password", "")
             if not username or len(username) > 20 or not username.isprintable():
-                flash("用户名须为 1–20 个可显示字符。")
+                error = "用户名须为 1–20 个可显示字符。"
             elif p.must_rename and username.casefold() == current_user.username.casefold():
-                flash("请使用不同于初始用户名的新用户名。")
+                error = "请使用不同于初始用户名的新用户名。"
             elif not strong_password(password):
-                flash(PASSWORD_RULE)
+                error = PASSWORD_RULE
             elif password != request.form.get("confirm"):
-                flash("两次输入的新密码不一致")
+                error = "两次输入的新密码不一致"
             elif current_user.validate_password(password):
-                flash("不能继续使用临时密码")
+                error = "不能继续使用临时密码"
             else:
                 updated = SecurityProfile.query.filter_by(user_id=current_user.id, must_change=True).update(
-                    {"must_change": False, "must_rename": False}, synchronize_session=False)
+                    {"must_change": False, "must_rename": False, "setup_pending": initial}, synchronize_session=False)
                 if updated != 1:
                     db.session.rollback()
                     abort(403)
                 current_user.username = username
                 current_user.set_password(password)
                 rotate()
+                if initial:
+                    return redirect(url_for("first_security"))
                 return redirect(url_for("system_settings", tab="account"))
-        return render_template("first_password.html", username=username, must_rename=p.must_rename)
+        return render_template("first_password.html", username=username, must_rename=p.must_rename, error=error)
+
+    @app.route("/first-security", methods=["GET", "POST"])
+    @login_required
+    def first_security():
+        p = profile(current_user)
+        if not p or not p.setup_pending:
+            return redirect(url_for("index"))
+        if request.method == "POST":
+            if request.form.get("action") != "skip":
+                abort(400)
+            p.setup_pending = False
+            # Rotate the session so an unfinished enrollment challenge cannot be reused.
+            rotate()
+            return redirect(url_for("index"))
+        return render_template("first_security.html", passkey_ready=factor_management_ready(origin))
 
     def rotate():
         AdminSession.query.filter_by(user_id=current_user.id).delete()
@@ -276,6 +302,8 @@ def install(panel):
                 p.passkey, p.counter = bytes(auth.credential_data), auth.counter
             except (ValueError, TypeError, KeyError, AttributeError):
                 return jsonify(error="Passkey 注册失败"), 400
+        if action != "disable":
+            p.setup_pending = False
         db.session.add(p)
         rotate()
         panel.record_login_audit(current_user.username, panel.login_client_ip(), "成功", "已更改验证方式")

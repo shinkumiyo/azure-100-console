@@ -837,7 +837,11 @@ def _planner_l2_save(key, payload):
 def ensure_database_schema():
     with app.app_context():
         db.create_all()
-        if "must_rename" not in {c["name"] for c in inspect(db.engine).get_columns("security_profile")}:
+        security_columns = {c["name"] for c in inspect(db.engine).get_columns("security_profile")}
+        if "setup_pending" not in security_columns:
+            with db.engine.begin() as connection:
+                connection.execute(text("ALTER TABLE security_profile ADD COLUMN setup_pending BOOLEAN NOT NULL DEFAULT FALSE"))
+        if "must_rename" not in security_columns:
             with db.engine.begin() as connection:
                 connection.execute(text("ALTER TABLE security_profile ADD COLUMN must_rename BOOLEAN NOT NULL DEFAULT FALSE"))
         migrate_credential_updated_at()
@@ -2869,8 +2873,13 @@ def login():
             clear_login_failures(ip_address, account_key)
             record_login_audit(username, ip_address, "成功", "登录成功")
             issue_admin_session(user)
+            security = SecurityProfile.query.get(user.id)
+            if security and security.must_change:
+                return redirect(url_for("first_password"))
+            if security and security.setup_pending:
+                return redirect(url_for("first_security"))
             flash("登录成功")
-            return redirect(url_for("first_password" if getattr(SecurityProfile.query.get(user.id), "must_change", False) else "index"))
+            return redirect(url_for("index"))
         retry_after = register_login_failure(ip_address, account_key)
         record_login_audit(username, ip_address, "失败", "用户名或密码错误")
         if retry_after:

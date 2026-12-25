@@ -54,7 +54,10 @@ Save the **temporary username and password** printed during installation. Choose
 
 If you skipped setup, run `sudo /usr/local/sbin/az100` and choose **5**. After you reconnect to the server, type `az` to open the menu. Enter the numbers at the menu prompt.
 
-Choose **3** and copy the entire URL, including its random path, into your browser. On first sign-in, change both your username and password. With HTTPS enabled, you can add a passkey or an authenticator under account security.
+Choose **3** and copy the entire URL, including its random path, into your browser. Sign in with your temporary credentials and follow the two steps in your browser.
+
+1. **Admin account.** Change both the initial username and password. The old credentials stop working when you select **Save and continue**.
+2. **Sign-in protection.** Register a passkey or scan the QR code with an authenticator and confirm the code. You can also choose **Skip and open console**. If HTTPS is not configured yet, skip this step and return to Settings → Account security after enabling HTTPS.
 
 ## Create your first VM
 

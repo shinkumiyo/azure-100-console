@@ -208,6 +208,59 @@ class AppTests(unittest.TestCase):
             self.assertEqual(sign_in(code.at(app_module.time.time()+30)).status_code, 302)
             self.assertEqual(self.client.get("/fleet").status_code, 200)
 
+    @patch("admin_security.factor_management_ready", new=lambda origin: True)
+    def test_initial_setup_totp_opens_panel_only_after_confirmation(self):
+        import pyotp
+        profile = app_module.SecurityProfile(user_id=app_module.User.query.first().id, setup_pending=True)
+        app_module.db.session.add(profile)
+        app_module.db.session.commit()
+        self.client.get("/login")
+        self.client.post("/login", data=dict(username="admin", password="password", csrf_token=self.csrf_token()))
+        self.client.get("/first-security")
+        def factor(**data):
+            return self.client.post("/security/factor", json=data, headers={"X-CSRFToken":self.csrf_token()})
+        setup = factor(action="totp", password="password").get_json()
+        self.assertTrue(self.client.get("/fleet").location.endswith("/first-security"))
+        code = pyotp.TOTP(setup["secret"]).now()
+        self.assertTrue(factor(action="confirm-totp", code=code).get_json()["ok"])
+        self.assertEqual(self.client.get("/fleet").status_code, 200)
+        self.assertEqual(self.client.get("/first-security").location, "/")
+
+    def test_initial_setup_survives_logout_and_blocks_panel_until_choice(self):
+        profile = app_module.SecurityProfile(user_id=app_module.User.query.first().id,
+                                             must_change=True, must_rename=True)
+        app_module.db.session.add(profile)
+        app_module.db.session.commit()
+        self.client.get("/login")
+        def post(path, **fields):
+            return self.client.post(path, data=dict(csrf_token=self.csrf_token(), **fields))
+        first = post("/login", username="admin", password="password")
+        self.assertTrue(first.location.endswith("/first-password"))
+        self.assertTrue(self.client.get("/first-security").location.endswith("/first-password"))
+        self.client.get(first.location)
+        new = "Demo-Console-2389!"
+        for name, confirm in (("ADMIN", new), ("owner", "Different!")):
+            page = post("/first-password", username=name, password=new, confirm=confirm)
+            self.assertEqual(page.status_code, 200)
+            self.assertNotIn(new, page.get_data(as_text=True))
+        page = post("/first-password", username="owner", password=new, confirm=new)
+        self.assertTrue(page.location.endswith("/first-security"))
+        security = self.client.get(page.location)
+        self.assertIn(b'id="skip-protection"', security.data)
+        self.assertIn("启用 HTTPS 后才能绑定", security.get_data(as_text=True))
+        self.assertNotIn(b'id="factor-password"', security.data)
+        self.assertEqual(self.client.post("/planner/simulate", json={},
+                          headers={"X-CSRFToken": self.csrf_token()}).status_code, 403)
+        post("/logout")
+        self.client.get("/login")
+        self.assertTrue(post("/login", username="owner", password=new).location.endswith("/first-security"))
+        self.assertTrue(self.client.get("/fleet").location.endswith("/first-security"))
+        self.client.get("/first-security")
+        self.assertEqual(post("/first-security", action="bad").status_code, 400)
+        self.assertEqual(post("/first-security", action="skip").location, "/")
+        self.assertEqual(self.client.get("/fleet").status_code, 200)
+        self.assertEqual(self.client.get("/first-security").location, "/")
+
     def test_recover_requires_change_and_cannot_skip(self):
         runner = app_module.app.test_cli_runner()
         self.assertNotEqual(runner.invoke(args=["bootstrap-admin"]).exit_code, 0)

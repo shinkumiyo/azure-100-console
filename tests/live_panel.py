@@ -35,8 +35,14 @@ def verify(output, entry, existing=None):
         assert url == base + "first-password"
         pw = "Az9!" + secrets.token_urlsafe(21)
         existing = ("demo-owner", pw)
-        url, _ = request("first-password", edit, username=existing[0], password=pw, confirm=pw)
-        assert url.startswith(base + "settings")
+        url, page = request("first-password", edit, username=existing[0], password=pw, confirm=pw)
+        if user == existing[0]:
+            assert url.startswith(base + "settings")
+        else:
+            assert url == base + "first-security" and 'id="skip-protection"' in page
+            assert request("fleet")[0] == url
+            url, _ = request("first-security", page, action="skip")
+            assert url == base
     for path in ("vm/create", "fleet", "settings?tab=storage"):
         url, body = request(path)
         assert url == base + path and "Azure 100 Console" in body

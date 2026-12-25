@@ -1,0 +1,24 @@
+{% macro guide(step) %}
+<aside class="setup-side">
+  <img width="54" height="54" src="{{ url_for('static', filename='azure-100.png') }}" alt="">
+  <h2 data-en="Set up your console">首次设置</h2>
+  <ol>
+    <li class="{{ 'done' if step == 2 else 'current' }}" {% if step == 1 %}aria-current="step"{% endif %}>
+      <b>{% if step == 2 %}<i class="bi bi-check-lg" aria-hidden="true"></i>{% else %}1{% endif %}</b>
+      <div><strong data-en="Admin account">管理员账号</strong><small data-en="Required">必填</small></div>
+    </li>
+    <li class="{{ 'current' if step == 2 else '' }}" {% if step == 2 %}aria-current="step"{% endif %}>
+      <b>2</b><div><strong data-en="Sign-in protection">登录保护</strong><small data-en="Optional">可跳过</small></div>
+    </li>
+  </ol>
+  <p data-en="These credentials are for this console only. Your Microsoft account stays the same.">这里设置的是面板的登录信息，不会更改你的微软账号。</p>
+</aside>
+{% endmacro %}
+
+{% macro secret(key, label, en) %}
+<label class="form-label" for="{{ key }}" data-en="{{ en }}">{{ label }}</label>
+<div class="setup-secret">
+  <input class="form-control" id="{{ key }}" type="password" name="{{ key }}" autocomplete="new-password" required {% if key == 'password' %}aria-describedby="setup-rules"{% endif %}>
+  <button type="button" aria-controls="{{ key }}" aria-pressed="false" aria-label="显示密码" data-en-aria-label="Show password" hidden><i class="bi bi-eye" aria-hidden="true"></i></button>
+</div>
+{% endmacro %}

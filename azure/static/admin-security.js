@@ -15,7 +15,7 @@
         options.addEventListener("toggle", sync);
         sync();
     }
-    const field = el("settings-new-password") || document.querySelector('#password[autocomplete="new-password"]');
+    const field = el("settings-new-password");
     if (field) {
         const feedback = document.createElement("div");
         feedback.id = "password-feedback";
@@ -46,14 +46,18 @@
         field.addEventListener("change", validate);
         new MutationObserver(validate).observe(document.documentElement, {attributes:true, attributeFilter:["lang"]});
     }
+    const onboarding = Boolean(el("setup-protection"));
+    const successPage = onboarding ? "/" : "/settings?tab=account";
     let timer;
     const clearSetup = () => {
         clearTimeout(timer);
+        if (onboarding) el("factor-settings").hidden = false;
         el("otp-confirm").hidden = true;
         el("otp-qr").removeAttribute("src");
         el("otp-key").textContent = "";
         el("otp-code").value = "";
     };
+    el("otp-back")?.addEventListener("click", clearSetup);
     async function post(action, fields = {}, login = false) {
         const res = await fetch(login ? "/security/passkey" : "/security/factor", {
             method: "POST", headers: {"X-CSRFToken":token, "Content-Type":"application/json"},
@@ -65,7 +69,9 @@
         return data;
     }
     async function run(button, fn) {
-        button.disabled = true;
+        if (!button || button.disabled) return;
+        const controls = onboarding ? document.querySelectorAll("#setup-protection button") : [button];
+        controls.forEach(item => { item.disabled = true; });
         el("factor-status").textContent = "正在验证…";
         try {
             await fn();
@@ -73,7 +79,7 @@
         } catch (err) {
             el("factor-status").textContent = err.message || "验证失败";
         } finally {
-            button.disabled = false;
+            controls.forEach(item => { item.disabled = false; });
         }
     }
     async function passkey(data, login) {
@@ -100,11 +106,16 @@
                 el("otp-qr").src = result.qr;
                 el("otp-key").textContent = result.secret;
                 el("otp-confirm").hidden = false;
-                timer = setTimeout(clearSetup, 180000);
+                if (onboarding) el("factor-settings").hidden = true;
+                el("otp-code").focus();
+                timer = setTimeout(() => {
+                    clearSetup();
+                    el("factor-status").textContent = "验证已过期，请刷新后重试。";
+                }, 180000);
                 return;
             }
             if (button.value === "passkey") await passkey(result, false);
-            location.replace("/settings?tab=account");
+            location.replace(successPage);
         });
     });
     el("otp-confirm")?.addEventListener("submit", e => {
@@ -113,7 +124,7 @@
             const code = el("otp-code").value;
             clearSetup();
             await post("confirm-totp", {code});
-            location.replace("/settings?tab=account");
+            location.replace(successPage);
         });
     });
 })();
