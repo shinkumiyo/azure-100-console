@@ -140,7 +140,9 @@
 <form method="post" action="{{ url_for('create_vm', credential_id=credential.id) }}" id="create-vm-form"
       data-region-check-url="{{ url_for('region_availability_check', credential_id=credential.id) }}"
       data-simulate-url="{{ url_for('planner_simulate') }}"
-      data-credential-id="{{ credential.id }}">
+      data-credential-id="{{ credential.id }}"
+      data-auth-mode="{{ current_auth_mode or 'none' }}"
+      data-high-price-threshold="{{ security_policy.high_price_threshold if security_policy else 50 }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="expected_subscription" value="{{ credential.subscription_id }}">
     <input type="hidden" name="sku_arch" id="vm-sku-arch" value="{{ values.get('sku_arch', 'x64') }}">

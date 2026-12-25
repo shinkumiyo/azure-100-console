@@ -387,7 +387,7 @@ def menu(args):
             old = ENV.read_text()
             prior = retire(NAME)
             try:
-                atomic(ENV, old.replace(config()["AZURE_MANAGER_ENTRY"], secrets.token_urlsafe(32)))
+                atomic(ENV, re.sub(r"(?m)^AZURE_MANAGER_ENTRY=.*$", "AZURE_MANAGER_ENTRY=" + secrets.token_urlsafe(32), old))
                 panel(obj["Image"])
                 ready(config().get("AZURE_MANAGER_ORIGIN", "").split("https://")[-1])
             except BaseException:
@@ -396,6 +396,12 @@ def menu(args):
                 raise
             docker("rm", prior)
             show()
+        elif args[1] == "6":
+            docker("exec", obj["Id"], "flask", "--app", "app", "security-policy", "--mode", "readonly")
+        elif args[1] == "7":
+            docker("exec", obj["Id"], "flask", "--app", "app", "security-policy", "--mode", "standard")
+        elif args[1] == "8":
+            docker("exec", obj["Id"], "flask", "--app", "app", "security-policy", "--clear-ip-whitelist")
         else:
             docker("exec", obj["Id"], "flask", "--app", "app", "access-report", args[1])
     elif choice == "6":
@@ -407,7 +413,7 @@ def menu(args):
             docker("exec", obj["Id"], "flask", "--app", "app", "unlock-ip", "--",
                    str(ipaddress.ip_address(address.strip())))
     elif choice == "7":
-        if input("确认已等待任务结束，重启面板？[y/N] ").lower() == "y":
+        if input("确认已等待任务结束，重启面板？[y/N] ").strip().lower() == "y":
             docker("restart", "-t", TIMEOUT, obj["Id"])
             ready(config().get("AZURE_MANAGER_ORIGIN", "").split("https://")[-1])
             print("已重启")

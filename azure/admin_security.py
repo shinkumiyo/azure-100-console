@@ -57,6 +57,7 @@ def install(panel):
         raise RuntimeError("请配置固定 HTTPS 来源并启用 Secure Cookie")
     server = Fido2Server(PublicKeyCredentialRpEntity(id=parsed.hostname, name="Azure 100 Console"),
                          verify_origin=lambda value: value == origin) if origin else None
+    panel.webauthn_server = server
 
     class SecurityProfile(db.Model):
         user_id = db.Column(db.Integer, primary_key=True)
@@ -104,7 +105,19 @@ def install(panel):
 
     panel.verify_totp = verify_totp
 
-    def reauthenticate(password, code=""):
+    def reauthenticate(password, code="", action="change_security", resource="", params=None, grant_token=""):
+        if hasattr(panel, "enforce_action_auth"):
+            ok, _err, _status = panel.enforce_action_auth(
+                action,
+                resource=resource,
+                params=params,
+                grant_token=grant_token,
+                password=password,
+                code=code,
+            )
+            return ok
+        if passkey_required(current_user):
+            return False
         ip, account = panel.login_client_ip(), current_user.username
         if panel.login_retry_after(ip, account):
             abort(429)
@@ -125,12 +138,17 @@ def install(panel):
         return dict(auth_mode="totp" if p and p.otp else "passkey" if p and p.passkey else "none",
                     initial_login=bool(p and p.must_rename), passkey_ready=factor_management_ready(origin))
 
+    def _host_without_port(host_header):
+        parsed_host = urlsplit("//" + (host_header or ""))
+        return (parsed_host.hostname or "").lower()
+
     def gate():
-        if entry and not origin and request.host.split(":")[0].lower() not in ("127.0.0.1", "localhost"):
+        host_name = _host_without_port(request.host)
+        if entry and not origin and host_name not in ("127.0.0.1", "localhost", "::1"):
             if os.getenv("AZURE_MANAGER_BIND") != "0.0.0.0:7777":
                 return "Not Found", 404
             try:
-                ipaddress.IPv4Address(request.host.split(":")[0])
+                ipaddress.ip_address(host_name)
             except ValueError:
                 return "Not Found", 404
         if origin and (not request.is_secure or request.host_url.rstrip("/") != origin):
@@ -150,6 +168,8 @@ def install(panel):
         if current_user.is_authenticated:
             p = profile(current_user)
             g.removal_totp = bool(p and p.otp)
+            g.removal_passkey = bool(p and p.passkey)
+            g.removal_auth_mode = "passkey" if g.removal_passkey else ("totp" if g.removal_totp else "none")
             g.removal_secure = request.is_secure or panel.login_client_ip() in ("127.0.0.1", "::1")
             if p and p.must_change:
                 if request.is_json or request.headers.get("X-CSRFToken"):
@@ -236,18 +256,27 @@ def install(panel):
         p = profile(user) or SecurityProfile(user_id=user.id)
         if first_install:
             p.must_rename = True
-        p.must_change, p.otp, p.passkey, p.last_step, p.counter = True, None, None, -1, 0
+        p.must_change, p.setup_pending, p.otp, p.passkey, p.last_step, p.counter = True, False, None, None, -1, 0
         db.session.add(p)
         AdminSession.query.delete()
         panel.LoginLimit.query.delete()
         db.session.commit()
+        if hasattr(panel, "record_security_event"):
+            panel.record_security_event(
+                "auth",
+                "recover_admin",
+                "通过 VPS 本地 CLI 重置管理员密码、清除验证方式并注销全部会话",
+                severity="warning",
+                username=user.username,
+                ip_address="127.0.0.1",
+            )
         instruction = "首次登录必须修改用户名和密码。" if p.must_rename else "登录后必须修改临时密码。"
         click.echo(f"管理员：{user.username}\n临时密码：{password}\n{instruction}")
 
     # Store secrets/challenges only in memory, bound to the originating browser.
     pending, lock = {}, Lock()
 
-    def challenge(kind, user, value=None):
+    def challenge(kind, user, value=None, consume=True):
         now = time.monotonic()
         binding = (kind, user.id, user.password_hash, panel.csrf_token(), session.get("admin_token"))
         with lock:
@@ -259,7 +288,7 @@ def install(panel):
                     abort(429)
                 pending[binding] = (now + 180, value)
                 return
-            result = pending.pop(binding, None)
+            result = pending.pop(binding, None) if consume else pending.get(binding)
         if not result:
             abort(403)
         return result[1]
@@ -270,13 +299,17 @@ def install(panel):
         if not factor_management_ready(origin):
             return jsonify(error="请通过已配置的 HTTPS 域名管理验证器和 Passkey。"), 403
         data = request.get_json()
-        if not isinstance(data, dict) or not all(isinstance(data.get(k, ""), str) for k in ("password", "code")):
+        if not isinstance(data, dict) or not all(isinstance(data.get(k, ""), str) for k in ("password", "code", "grant_token")):
             abort(400)
         action = data.get("action")
         if action not in ("totp", "passkey", "disable", "confirm-totp", "confirm-passkey"):
             abort(400)
-        if not action.startswith("confirm-") and not reauthenticate(data.get("password", ""), data.get("code", "")):
-            return jsonify(error="管理员密码或验证码错误"), 403
+        if not action.startswith("confirm-") and not reauthenticate(
+            data.get("password", ""), data.get("code", ""),
+            action="change_security", resource=f"factor:{action}",
+            grant_token=data.get("grant_token", ""),
+        ):
+            return jsonify(error="身份验证失败，请核对当前验证方式"), 403
         p = profile(current_user) or SecurityProfile(user_id=current_user.id)
         if action == "disable":
             p.otp, p.passkey, p.last_step, p.counter = None, None, -1, 0
@@ -289,11 +322,19 @@ def install(panel):
             svg = qrcode.make(uri, image_factory=qrcode.image.svg.SvgPathImage).to_string()
             return jsonify(qr="data:image/svg+xml;base64," + base64.b64encode(svg).decode(), secret=secret)
         elif action == "confirm-totp":
-            secret = challenge("totp", current_user)
+            secret = challenge("totp", current_user, consume=False)
+            submitted = data.get("code", "").strip()
             step = int(time.time() // 30)
-            if not secrets.compare_digest(pyotp.TOTP(secret).at(step * 30).encode(), data.get("code", "").encode()):
-                return jsonify(error="验证码不正确，请重新扫码绑定"), 403
-            p.otp, p.last_step = cipher.encrypt(secret), step
+            otp = pyotp.TOTP(secret)
+            matched = next(
+                (s for s in (step, step - 1, step + 1)
+                 if re.fullmatch(r"[0-9]{6}", submitted) and secrets.compare_digest(otp.at(s * 30), submitted)),
+                None,
+            )
+            if matched is None:
+                return jsonify(error="验证码不正确，请确认手机时间准确后重试（二维码仍有效）。"), 403
+            challenge("totp", current_user, consume=True)
+            p.otp, p.last_step = cipher.encrypt(secret), matched
         elif not server:
             return jsonify(error="请先配置 HTTPS 和固定域名"), 400
         elif action == "passkey":

@@ -1202,6 +1202,7 @@ class AzureAuthAndFleetTests(unittest.TestCase):
                 headers={"Accept": "application/json", "X-Requested-With": "fetch"},
                 data={
                     "csrf_token": token,
+                    "admin_password": "password",
                     "tag": "receipt-vm",
                     "location": "japaneast",
                     "size": "Standard_B2ats_v2",
@@ -2094,6 +2095,7 @@ class AzureAuthAndFleetTests(unittest.TestCase):
                 headers={"Accept": "application/json", "X-Requested-With": "fetch"},
                 data={
                     "csrf_token": token,
+                    "admin_password": "password",
                     "tag": "live-ip-vm",
                     "location": "eastus",
                     "size": "Standard_B2ats_v2",

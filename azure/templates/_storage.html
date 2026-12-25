@@ -26,6 +26,15 @@
 <form method="post" action="{{ url_for('manage_backup') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="row g-3">
+        <input type="hidden" name="grant_token" value="" disabled>
+        {% if auth_mode == 'passkey' %}
+        <div class="col-12">
+            <button type="button" class="btn btn-outline-primary btn-sm" data-passkey-grant-btn data-grant-action="export_backup" data-grant-resource="backup:create">
+                <i class="bi bi-fingerprint" aria-hidden="true"></i> 使用 Passkey 验证备份
+            </button>
+            <span class="small text-body-secondary ms-2" data-passkey-grant-status role="status"></span>
+        </div>
+        {% else %}
         <div class="col-md-6">
             <label class="form-label" for="storage-auth">当前管理员密码</label>
             <input class="form-control" id="storage-auth" type="password" name="current_password" autocomplete="current-password" required>
@@ -35,6 +44,7 @@
             <label class="form-label" for="storage-code">验证器动态码</label>
             <input class="form-control" id="storage-code" name="otp" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6}">
         </div>
+        {% endif %}
         {% endif %}
     </div>
     <div class="pb-3">
@@ -88,11 +98,21 @@
                 <span>将导入的订阅数</span> <strong id="move-accounts"></strong> · <span>成本规划数</span> <strong id="move-plans"></strong>
                 <div class="mt-1">恢复不会更改当前用户名或登录密码。</div>
             </div>
+            <input type="hidden" name="grant_token" value="" disabled>
+            {% if auth_mode == 'passkey' %}
+            <div class="mb-2">
+                <button type="button" class="btn btn-outline-primary btn-sm" data-passkey-grant-btn data-grant-action="restore_backup" data-grant-resource="migration">
+                    <i class="bi bi-fingerprint" aria-hidden="true"></i> 使用 Passkey 验证恢复
+                </button>
+                <span class="small text-body-secondary ms-2" data-passkey-grant-status role="status"></span>
+            </div>
+            {% else %}
             <label class="d-block mb-2"><span>当前管理员密码</span>
                 <input required class="form-control" type="password" name="current_password" autocomplete="current-password">
             </label>
             {% if auth_mode == 'totp' %}
             <label class="d-block mb-2"><span>验证器动态码</span><input required class="form-control" name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}"></label>
+            {% endif %}
             {% endif %}
             <button type="submit" class="btn btn-primary">确认恢复</button>
         </fieldset>

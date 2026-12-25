@@ -48,6 +48,15 @@
                 </button>
             </li>
             <li class="nav-item" role="presentation">
+                <button class="nav-link {% if active_tab == 'security' %}active{% endif %}" id="settings-security-tab"
+                        data-bs-toggle="tab" data-bs-target="#settings-security-pane" type="button" role="tab"
+                        data-settings-tab="security"
+                        aria-controls="settings-security-pane" aria-selected="{{ 'true' if active_tab == 'security' else 'false' }}">
+                    <i class="bi bi-shield-check" aria-hidden="true"></i>
+                    <span data-en="Security Center">安全中心</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
                 <button class="nav-link {% if active_tab == 'audit' %}active{% endif %}" id="settings-audit-tab"
                         data-bs-toggle="tab" data-bs-target="#settings-audit-pane" type="button" role="tab"
                         data-settings-tab="audit"
@@ -188,6 +197,160 @@
             </form>
             <div id="factor-status" class="small mt-2" role="status"></div>
                 {% endif %}
+            </section>
+        </div>
+
+        <div class="tab-pane fade {% if active_tab == 'security' %}show active{% endif %}" id="settings-security-pane"
+             role="tabpanel" aria-labelledby="settings-security-tab" tabindex="0">
+            <h2 class="h6 fw-bold mb-3" data-en="Security Status">安全状态</h2>
+            <div class="preference-grid mb-4">
+                <div class="preference-tile">
+                    <span class="small text-body-secondary">HTTPS</span>
+                    <strong class="d-block mt-1 {{ 'text-success' if request.is_secure else 'text-danger' }}">{{ '已启用' if request.is_secure else '未启用' }}</strong>
+                </div>
+                <div class="preference-tile">
+                    <span class="small text-body-secondary" data-en="Secure Entry">安全入口</span>
+                    <strong class="d-block mt-1 {{ 'text-success' if config.ENTRY_REQUIRED else 'text-warning' }}">{{ '已启用' if config.ENTRY_REQUIRED else '未启用' }}</strong>
+                </div>
+                <div class="preference-tile">
+                    <span class="small text-body-secondary" data-en="Authentication">当前认证方式</span>
+                    <strong class="d-block mt-1">{{ {'none':'仅密码','totp':'密码 + 验证器 2FA','passkey':'Passkey'}[auth_mode] }}</strong>
+                </div>
+                <div class="preference-tile">
+                    <span class="small text-body-secondary" data-en="Security Mode">当前安全模式</span>
+                    <strong class="d-block mt-1">{{ {'standard':'标准模式','strict':'严格模式','readonly':'只读冻结'}[security_policy.mode] }}</strong>
+                </div>
+            </div>
+            {% if auth_mode == 'none' %}
+            <div class="alert alert-warning small" role="alert" data-en="Password-only protection is weaker. Enabling HTTPS and binding a Passkey or Authenticator 2FA is recommended.">当前为仅密码模式，安全能力相对较弱。建议启用 HTTPS 后前往「账号安全」绑定 Passkey 或验证器 2FA。</div>
+            {% endif %}
+
+            <form method="post" action="{{ url_for('update_security_policy') }}" class="border-top pt-3 mb-4">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="grant_token" value="" disabled>
+                <h2 class="h6 fw-bold mb-3" data-en="Access & Protection Policy">访问保护与操作策略</h2>
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label" for="pol-mode" data-en="Security mode">安全模式</label>
+                        <select class="form-select form-select-sm" id="pol-mode" name="mode">
+                            <option value="standard" {% if security_policy.mode == 'standard' %}selected{% endif %}>标准模式（日常便利，高危验密）</option>
+                            <option value="strict" {% if security_policy.mode == 'strict' %}selected{% endif %}>严格模式（所有写操作均需验证）</option>
+                            <option value="readonly" {% if security_policy.mode == 'readonly' %}selected{% endif %}>只读模式（冻结全部云端修改）</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="pol-idle" data-en="Idle timeout (min)">闲置自动注销（分钟）</label>
+                        <input class="form-control form-control-sm" id="pol-idle" name="idle_timeout_minutes" type="number" min="5" max="1440" value="{{ security_policy.idle_timeout_minutes }}" required>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="pol-max" data-en="Max session (hours)">最长登录时间（小时）</label>
+                        <input class="form-control form-control-sm" id="pol-max" name="max_session_hours" type="number" min="1" max="168" value="{{ security_policy.max_session_hours }}" required>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="pol-cc" data-en="Concurrent creates/sub">单订阅并发创建上限</label>
+                        <input class="form-control form-control-sm" id="pol-cc" name="max_concurrent_creates" type="number" min="1" max="10" value="{{ security_policy.max_concurrent_creates }}" required>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="pol-daily" data-en="Daily creates/sub">单订阅每日创建上限</label>
+                        <input class="form-control form-control-sm" id="pol-daily" name="daily_create_limit" type="number" min="1" max="100" value="{{ security_policy.daily_create_limit }}" required>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="pol-price" data-en="High-price threshold ($/mo)">高价机型提醒阈值（$/月）</label>
+                        <input class="form-control form-control-sm" id="pol-price" name="high_price_threshold" type="number" min="1" max="10000" step="0.5" value="{{ security_policy.high_price_threshold }}" required>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label" for="pol-wl" data-en="Admin IP whitelist (optional)">管理员 IP 白名单（可选，每行一个 IP 或 CIDR）</label>
+                        <textarea class="form-control form-control-sm font-monospace" id="pol-wl" name="ip_whitelist" rows="2" placeholder="留空表示不限制">{{ security_policy.ip_whitelist }}</textarea>
+                        <div class="form-text">若误配导致无法访问，可在 VPS 终端运行 <code>flask --app app security-policy --clear-ip-whitelist</code> 恢复。</div>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-check small">
+                            <input class="form-check-input" type="checkbox" name="allow_batch_delete" value="1" {% if security_policy.allow_batch_delete %}checked{% endif %}>
+                            <span class="form-check-label">允许批量删除操作（默认关闭）</span>
+                        </label>
+                    </div>
+                    {% if auth_mode == 'passkey' %}
+                    <div class="col-12">
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-passkey-grant-btn data-grant-action="change_security" data-grant-resource="security_policy">
+                            <i class="bi bi-fingerprint" aria-hidden="true"></i> 使用 Passkey 验证修改
+                        </button>
+                        <span class="small text-body-secondary ms-2" data-passkey-grant-status role="status"></span>
+                    </div>
+                    {% else %}
+                    <div class="col-md-6">
+                        <label class="form-label" for="pol-pw">管理员密码</label>
+                        <input class="form-control form-control-sm" id="pol-pw" type="password" name="admin_password" autocomplete="current-password" required>
+                    </div>
+                    {% if auth_mode == 'totp' %}
+                    <div class="col-md-6">
+                        <label class="form-label" for="pol-otp">验证器动态码</label>
+                        <input class="form-control form-control-sm" id="pol-otp" name="otp" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required>
+                    </div>
+                    {% endif %}
+                    {% endif %}
+                </div>
+                <div class="mt-3">
+                    <button type="submit" class="btn btn-sm btn-primary">保存安全策略</button>
+                </div>
+            </form>
+
+            <section class="border-top pt-3 mb-4">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                    <h2 class="h6 fw-bold mb-0" data-en="Active Devices">在线设备</h2>
+                    <form method="post" action="{{ url_for('revoke_admin_sessions') }}" class="m-0">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="target" value="others">
+                        <button type="submit" class="btn btn-sm btn-outline-danger">注销其他全部设备</button>
+                    </form>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead><tr><th>设备</th><th>来源 IP</th><th>登录时间</th><th>最近活动</th><th>操作</th></tr></thead>
+                        <tbody>
+                        {% for s in online_sessions %}
+                            <tr>
+                                <td>{{ s.device }} {% if s.is_current %}<span class="badge text-bg-success ms-1">当前设备</span>{% endif %}</td>
+                                <td class="font-monospace small">{{ s.ip_address }}</td>
+                                <td class="small text-body-secondary text-nowrap">{{ s.created_at|local_datetime }}</td>
+                                <td class="small text-body-secondary text-nowrap">{{ s.last_seen_at|local_datetime }}</td>
+                                <td>
+                                    {% if not s.is_current %}
+                                    <form method="post" action="{{ url_for('revoke_admin_sessions') }}" class="m-0">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <input type="hidden" name="target" value="{{ s.id }}">
+                                        <button type="submit" class="btn btn-sm btn-outline-secondary py-0 px-2">注销</button>
+                                    </form>
+                                    {% else %}—{% endif %}
+                                </td>
+                            </tr>
+                        {% else %}
+                            <tr><td colspan="5" class="text-body-secondary small">暂无在线会话</td></tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="border-top pt-3">
+                <h2 class="h6 fw-bold mb-2" data-en="Security Audit Events">安全审计事件</h2>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead><tr><th>时间</th><th>分类</th><th>操作</th><th>来源 IP</th><th>说明</th></tr></thead>
+                        <tbody>
+                        {% for ev in security_events %}
+                            <tr>
+                                <td class="small text-body-secondary text-nowrap">{{ ev.created_at|local_datetime }}</td>
+                                <td><span class="badge {{ 'text-bg-danger' if ev.severity == 'high' else ('text-bg-warning text-dark' if ev.severity == 'warning' else 'text-bg-light border text-dark') }}">{{ ev.category }}</span></td>
+                                <td class="font-monospace small">{{ ev.action }}</td>
+                                <td class="font-monospace small text-nowrap">{{ ev.ip_address }}</td>
+                                <td class="small">{{ ev.detail }}</td>
+                            </tr>
+                        {% else %}
+                            <tr><td colspan="5" class="text-body-secondary small">暂无安全事件</td></tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
             </section>
         </div>
 

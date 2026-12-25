@@ -762,6 +762,10 @@ document.addEventListener("DOMContentLoaded", function () {
         function clearRemoval() {
             removal.hidden = removal.disabled = true;
             removal.querySelectorAll("input").forEach(function (field) { field.value = ""; });
+            var gt = document.getElementById("removal-grant-token");
+            if (gt) gt.disabled = true;
+            var status = removal.querySelector("[data-passkey-grant-status]");
+            if (status) status.textContent = "已绑定 Passkey，不可降级为密码验证。";
         }
         confirmModal.addEventListener("hidden.bs.modal", clearRemoval);
         confirmModal.addEventListener("show.bs.modal", function (event) {
@@ -776,10 +780,13 @@ document.addEventListener("DOMContentLoaded", function () {
             var targetForm = document.getElementById("confirm-action-form");
             var fields = document.getElementById("confirm-action-fields");
             targetForm.action = sourceForm.action;
-            var deleting = /\/(vm|disk|ip)\/delete$/.test(new URL(sourceForm.action).pathname);
+            var pathname = new URL(sourceForm.action).pathname;
+            var matchCid = pathname.match(/^\/account\/([0-9]+)\//);
+            targetForm.dataset.credentialId = matchCid ? matchCid[1] : "0";
+            var deleting = /\/(vm|disk|ip)\/delete$/.test(pathname);
             removal.hidden = removal.disabled = !deleting;
-            document.getElementById("confirm-action-submit").disabled =
-                deleting && !document.getElementById("removal-password");
+            var hasInlinePw = Boolean(document.getElementById("removal-password"));
+            document.getElementById("confirm-action-submit").disabled = deleting && (hasInlinePw ? false : true);
             fields.replaceChildren();
             sourceForm.querySelectorAll('input[type="hidden"]').forEach(function (input) {
                 fields.appendChild(input.cloneNode(true));

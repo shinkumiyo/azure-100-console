@@ -1,0 +1,56 @@
+# Example 2-container isolated deployment (P0-1).
+# Web container has NO access to master key file or direct Azure SDK credentials.
+# Executor container exposes NO public ports and communicates via a restricted Unix socket.
+# NOTE: Reference manifest for migrating to split web/executor DBs.
+# Until the read-only summary DB split is completed, both containers must share
+# the SQLite grant/policy store (see docs/executor-isolation.md).
+# Neither container mounts /var/run/docker.sock or runs privileged.
+
+services:
+  executor:
+    build: .
+    user: "10001:10001"
+    command: ["python", "/opt/azure/executor_service.py"]
+    environment:
+      AZURE_MANAGER_DATABASE_URI: sqlite:////var/lib/azure-exec/database.db
+      AZURE_MANAGER_EXECUTOR_SOCKET: /run/azure-executor/exec.sock
+    volumes:
+      - exec_state:/var/lib/azure-exec
+      - exec_ipc:/run/azure-executor
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+
+  web:
+    build: .
+    user: "10002:10002"
+    depends_on:
+      - executor
+    environment:
+      AZURE_MANAGER_DATABASE_URI: sqlite:////var/lib/azure-web/database.db
+      AZURE_MANAGER_EXECUTOR_SOCKET: /run/azure-executor/exec.sock
+      AZURE_MANAGER_REQUIRE_ENTRY: "true"
+      AZURE_MANAGER_SECURE_COOKIE: "true"
+    ports:
+      - "127.0.0.1:7777:18888"
+    volumes:
+      - web_state:/var/lib/azure-web
+      - exec_ipc:/run/azure-executor
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+
+volumes:
+  exec_state:
+  web_state:
+  exec_ipc:

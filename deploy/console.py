@@ -160,7 +160,8 @@ def site(mode, host, template, root):
     if old and original.count(old) != 1:
         raise RuntimeError("面板站点已被手动更改，请核对 Caddyfile。")
     base = original.replace(old, "", 1) if old else original
-    if START in base or END in base or (attach and host.lower() in base.lower()):
+    site_pattern = re.compile(r"(?m)^\s*(?:https?://)?" + re.escape(host.lower()) + r"(?::\d+)?\s*(?:,|\{|$)")
+    if START in base or END in base or (attach and site_pattern.search(base.lower())):
         raise RuntimeError("已有同名站点或管理标记，未覆盖。请核对配置或选择手动反代。")
     block = ""
     if attach:
@@ -205,12 +206,23 @@ def site(mode, host, template, root):
 
 def security():
     while True:
-        print("\n  安全与登录管理  ·  IP 解封不影响账号限制\n  1  最近登录记录\n  2  已封禁的 IP\n  3  解封指定 IP\n  4  解封全部 IP\n  5  更换安全入口\n  0  返回上一级")
-        action = input("  请选择 [0-5] > ").strip()
+        print(
+            "\n  安全与登录管理  ·  IP 解封不影响账号限制\n"
+            "  1  最近登录记录\n"
+            "  2  已封禁的 IP\n"
+            "  3  解封指定 IP\n"
+            "  4  解封全部 IP\n"
+            "  5  更换安全入口\n"
+            "  6  紧急冻结写入（只读模式）\n"
+            "  7  恢复标准安全模式\n"
+            "  8  清空管理员 IP 白名单\n"
+            "  0  返回上一级"
+        )
+        action = input("  请选择 [0-8] > ").strip()
         if action == "0":
             return
-        if action not in ("1", "2", "3", "4", "5"):
-            print("请输入 0 到 5。")
+        if action not in ("1", "2", "3", "4", "5", "6", "7", "8"):
+            print("请输入 0 到 8。")
             continue
         if action == "3":
             address = input("IP 地址（0 返回） > ").strip()
@@ -219,8 +231,14 @@ def security():
                     subprocess.run([MENU, "6", str(ipaddress.ip_address(address))])
                 except ValueError:
                     print("请输入完整的 IPv4 或 IPv6 地址。")
-        elif action in ("1", "2", "4", "5"):
-            prompt = {"4": "解除所有当前 IP 封禁", "5": "更换入口并重启面板，旧链接将失效，请先等待任务完成"}
+        elif action in ("1", "2", "4", "5", "6", "7", "8"):
+            prompt = {
+                "4": "解除所有当前 IP 封禁",
+                "5": "更换入口并重启面板，旧链接将失效，请先等待任务完成",
+                "6": "冻结全部 Azure 资源写入（切换至只读模式）",
+                "7": "恢复标准安全模式",
+                "8": "清空管理员 IP 白名单",
+            }
             if action in prompt and input(prompt[action] + "，确认？[y/N] > ").strip().lower() != "y":
                 print("已取消。")
                 continue
