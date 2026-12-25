@@ -154,7 +154,7 @@ install_release() {
     (
         umask 022
         chmod 755 "$release"
-        install -m 0644 "$src/deploy/caddy_manager.py" "$src/deploy/console.py" "$src/deploy/upgrade.py" "$release/"
+        install -m 0644 "$src/deploy/caddy_manager.py" "$src/deploy/console.py" "$src/deploy/shared_caddy.py" "$src/deploy/upgrade.py" "$release/"
         install -m 0644 "$src/deploy/azure-executor.service" "$release/azure-executor.service"
         if [[ ${AZ100_LOCAL_REV:-} =~ ^[0-9a-f]{40}$ ]]; then
             printf '%s\n' "$AZ100_LOCAL_REV" > "$release/REVISION"
@@ -200,7 +200,8 @@ install_release() {
     install -m 0644 "$src/deploy/$unit" "/etc/systemd/system/$unit"
     install -Dm 0644 "$src/deploy/nginx-location.conf" /etc/nginx/snippets/azure-manager.conf
     install -m 0700 "$src/install.sh" /usr/local/sbin/az100
-    install -m 0644 "$src/deploy/az100-menu.sh" /etc/profile.d/az100-menu.sh
+    install -m 0755 "$src/deploy/az100-menu.sh" /etc/profile.d/az100-menu.sh
+    sh /etc/profile.d/az100-menu.sh install
     echo '[5/5] 启动面板并检查安全入口'
     systemctl daemon-reload
     # Create the account before starting the service. Keep the one-time output in memory.
@@ -219,12 +220,18 @@ install_release() {
         return
     fi
     if [[ $action == 1 && -t 0 ]]; then  # Ask only in a terminal.
-        if ! "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" first-install; then
+        if "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" first-install; then
+            :
+        elif [[ $? == 130 ]]; then
+            unset first_login
+            echo '已取消引导，面板已安装。未显示临时密码。运行 /usr/local/sbin/az100 4 重置，再选 5 配置访问。' >&2
+            exit 130
+        else
             echo '面板已安装，HTTPS 配置未完成。' >&2
         fi
     fi
     printf '\n  Azure 100 Console  ·  原生部署完成\n'
-    echo '管理菜单  /usr/local/sbin/az100  ·  重新登录后输入 az'
+    echo '管理菜单  az  ·  如已安装 Azure CLI，请运行 /usr/local/sbin/az100'
     show_link || echo '未能显示入口，请在管理菜单选择 3 查看。' >&2
     printf '\n  首次登录  ·  请保存以下信息，临时密码仅显示一次\n%s\n' "$first_login"
     unset first_login
@@ -248,6 +255,7 @@ uninstall_panel() {
     [[ $confirm == [yY] ]] || { echo '已取消卸载。'; exit 0; }
     "$root/.venv/bin/python" -I "$root/current/caddy_manager.py" uninstall
     systemctl disable --now "$unit"
+    if [[ -f /etc/profile.d/az100-menu.sh ]]; then sh /etc/profile.d/az100-menu.sh remove; fi
     rm -f /etc/systemd/system/azure-manager.service /etc/profile.d/az100-menu.sh
     systemctl daemon-reload
     rm -f /etc/azure-manager.env /etc/nginx/snippets/azure-manager.conf

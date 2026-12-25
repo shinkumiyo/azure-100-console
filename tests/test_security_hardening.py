@@ -578,4 +578,4 @@ class SecurityHardeningTests(unittest.TestCase):
                 run_mock.return_value.returncode = 0
                 with console.site("2", "a.example.com", lambda h: "{\n    admin off\n}\n" + h + " {\n    respond ok\n}\n", root) as mode:
                     self.assertEqual(mode, "2")
-                self.assertIn("a.example.com {", caddy.read_text(encoding="utf-8"))
+                self.assertEqual(caddy.read_text(encoding="utf-8"), "beta.example.com {\n    respond ok\n}\n")

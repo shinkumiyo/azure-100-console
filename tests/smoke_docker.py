@@ -1,5 +1,7 @@
 """Destructive integration test. Run only on a disposable GitHub-hosted runner."""
 import os
+import tempfile
+from shared_caddy_live import exercise
 from live_panel import verify, verify_install_summary, capture
 from pathlib import Path
 import subprocess
@@ -48,7 +50,11 @@ def check():
     assert "安全与登录管理" in capture(dm.MENU, answer="6\n1\n2\n0\n0\n")
     capture(dm.MENU, "8", answer="\n")
     assert dm.owned(dm.NAME, dm.NAME)["State"]["Running"]
-    capture(dm.MENU, "8", answer="Y\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = Path(tmp) / "caddy"
+        capture("docker", "cp", dm.PROXY + ":/usr/bin/caddy", binary)
+        dm.configure("3", "")
+        exercise(dm.MENU, binary, uninstall=True)
     assert not dm.HOME.exists() and not dm.MENU.exists() and not dm.PROFILE.exists()
     assert not dm.inspect(dm.NAME)
     print("PASS uninstall")

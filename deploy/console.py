@@ -4,6 +4,7 @@ import ipaddress
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -75,11 +76,7 @@ def external_caddy(busy):
     if not busy:
         return None
     pids = re.findall(r'"caddy",pid=(\d+)', busy)
-    seen = set()
-    for pid in pids:
-        if pid in seen:
-            continue
-        seen.add(pid)
+    for pid in dict.fromkeys(pids):
         try:
             parts = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "ignore").split("\x00")
         except OSError:
@@ -93,8 +90,17 @@ def external_caddy(busy):
             if arg.startswith("--config="):
                 cfg = arg.split("=", 1)[1]
                 break
+        if cfg == "/opt/azure-manager/caddy/Caddyfile":
+            continue  # Our own dedicated proxy is replaced by caddy_manager.
+        if cfg == "/etc/caddy/Caddyfile" and Path("/var/lib/azure-100-console/panel.env").is_file():
+            own = output("docker", "inspect", "-f", '{{.State.Pid}} {{index .Config.Labels "io.az100.managed"}}',
+                         "azure-100-console-caddy")
+            if own == pid + " azure-100-console-caddy":
+                continue
         if binary or cfg:
-            return {"pid": pid, "binary": binary or "caddy", "config": cfg or "/etc/caddy/Caddyfile"}
+            supported = (bool(cfg) and "run" in parts and "--resume" not in parts
+                         and len(set(pids)) == 1 and not re.search(r"[\x00-\x1f\x7f]", cfg))
+            return {"pid": pid, "config": cfg if supported else "配置路径未确认", "supported": supported}
     return None
 
 
@@ -114,8 +120,8 @@ def access(first=False):
     if has_sys_caddy:
         print("检测到系统 Caddy。将备份配置并复用现有服务。")
     elif ext_caddy:
-        print(f"检测到外部 Caddy 正在运行（PID {ext_caddy['pid']}，配置：{ext_caddy['config']}）。")
-        print("为避免覆盖其他工具托管的站点，请选 2 接入现有 Caddy。")
+        print(f"检测到已有 Caddy（{ext_caddy['config']}）。")
+        print("选 1 检查并复用现有服务。域名冲突或无法安全重载时会停止。")
     elif busy:
         print("80 / 443 监听情况")
         for line in busy.splitlines():
@@ -123,7 +129,8 @@ def access(first=False):
         print("如已有其他网站，请选 2 接入现有代理。")
     print("\n  " + paint("1;36", "配置访问方式"))
     rule()
-    print("  " + paint("1;36", "[1]") + "  Caddy 自动 HTTPS")
+    label = "复用现有 Caddy · 自动 HTTPS" if has_sys_caddy or ext_caddy else "Caddy 自动 HTTPS"
+    print("  " + paint("1;36", "[1]") + "  " + label)
     print("  " + paint("1;36", "[2]") + "  接入已有 HTTPS 反向代理")
     print("  " + paint("1;31", "[3]") + "  公网 HTTP · 7777（明文）")
     print("  [0]  " + ("暂不开放，仅限本机（默认）" if first else "返回上一级"))
@@ -131,10 +138,6 @@ def access(first=False):
     choice = input("  选择 › ").strip() or "0"
     if choice == "0" or (first and not choice):
         return None
-    if choice == "1" and ext_caddy:
-        print(f"80 / 443 已被外部 Caddy（{ext_caddy['config']}）占用，无法另起第二个 Caddy。")
-        print("请选 2 手动反代接入，不会影响你原有的网站。")
-        return False
     if choice == "3":
         print("将停用面板 HTTPS 并监听所有 IPv4 接口。密码、订阅凭据和会话可能被截获。")
         print("请先解绑 Passkey，移除手动反代，并在防火墙中将 TCP 7777 限制为自己的 IP。")
@@ -146,11 +149,12 @@ def access(first=False):
     if choice == "2":
         print("更换域名前请先解绑 Passkey。请确认域名已解析到本机，并由现有反向代理监听 80 / 443。")
         if ext_caddy:
-            print(f"可往 {ext_caddy['config']} 追加以下站点（保留 Host 并去掉伪造代理头），然后执行：")
-            print(f"  {ext_caddy['binary']} reload --config {ext_caddy['config']} --adapter caddyfile")
+            print("请用原管理工具添加以下站点并重载，完成后再输入域名。")
             print("  <你的域名> {\n      reverse_proxy 127.0.0.1:7777 {\n          header_up -X-Forwarded-Ssl\n          header_up -X-Forwarded-Protocol\n          header_up -X-Real-IP\n      }\n  }")
         else:
             print("请先在本机代理配置 HTTPS → http://127.0.0.1:7777，保留 Host 并覆盖 X-Forwarded-Proto 和 X-Forwarded-For。")
+    elif has_sys_caddy or ext_caddy:
+        print("输入一个已解析到本机的新域名。将自动备份、添加独立站点并验证 HTTPS。")
     else:
         print("更换域名前请先解绑 Passkey。请确保域名已解析，TCP 80、443 可用。")
     host = input("  面板域名（0 返回） > ").strip()
@@ -182,35 +186,47 @@ def access_menu(first, path, apply):
             return
 
 
-def put(data, expected):
-    st = CADDY.stat()
-    with tempfile.TemporaryDirectory(dir=CADDY.parent) as temp:
+def put(data, expected, path):
+    st = path.stat()
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
         new = Path(temp) / "Caddyfile"
         new.write_bytes(data)
         os.chown(new, st.st_uid, st.st_gid)
         os.chmod(new, st.st_mode & 0o777)
-        if CADDY.read_bytes() != expected:
+        if path.is_symlink() or path.read_bytes() != expected:
             raise RuntimeError("Caddy 配置已被其他进程修改，已停止。")
-        os.replace(new, CADDY)
+        os.replace(new, path)
 
 
 @contextlib.contextmanager
 def site(mode, host, template, root):
-    """Use an existing system Caddy only for a conventional root-managed Caddyfile."""
+    """Use one reversible site block for system and custom host installations."""
     marker = root / "managed-site"
-    attach = mode == "1" and system_caddy()
-    if not attach and not marker.exists():
+    record = root / "managed-caddy-path"
+    if mode != "1" and not marker.exists():
         yield mode
         return
-    if not system_caddy():
-        raise RuntimeError("原系统 Caddy 不可用，请先检查 caddy.service。")
-    for path in (CADDY, CADDY.parent):
+    standard = system_caddy()
+    external = None if standard else external_caddy(ports())
+    shared = None
+    if external:
+        shared = runpy.run_path(str(Path(__file__).with_name("shared_caddy.py")))["SharedCaddy"](external)
+    if not standard and not shared:
+        if marker.exists():
+            raise RuntimeError("原有 Caddy 不可用，请先检查服务。")
+        yield mode
+        return
+    attach = mode == "1"
+    cfg = shared.path if shared else CADDY
+    if marker.exists() and cfg != (Path(record.read_text()) if record.exists() else CADDY):
+        raise RuntimeError("原有 Caddy 配置路径已变更，未修改任何站点。")
+    for path in (cfg, cfg.parent):
         if path.is_symlink() or path.stat().st_uid or path.stat().st_mode & 0o022:
             raise RuntimeError("共享 Caddy 配置权限不安全，请改用手动反代。")
-    before = CADDY.read_bytes()
+    before = cfg.read_bytes()
     original = before.decode()
     old = marker.read_text() if marker.exists() else ""
-    if old and original.count(old) != 1:
+    if marker.exists() and (not old or original.count(old) != 1):
         raise RuntimeError("面板站点已被手动更改，请核对 Caddyfile。")
     base = original.replace(old, "", 1) if old else original
     site_pattern = re.compile(r"(?m)^\s*(?:https?://)?" + re.escape(host.lower()) + r"(?::\d+)?\s*(?:,|\{|$)")
@@ -227,33 +243,44 @@ def site(mode, host, template, root):
     if after == before:
         yield "2" if attach else mode
         return
-    backup = root / ("Caddyfile.backup-" + str(time.time_ns()))
-    backup.write_bytes(before)
-    backup.chmod(0o600)
+    if shared:
+        shared.prepare(before, after, host if attach else "")
+    else:
+        user = output("systemctl", "show", "caddy.service", "-p", "User", "--value")
+        cmd = ["caddy", "validate", "--config", "-", "--adapter", "caddyfile"]
+        if user and user != "root":
+            cmd = ["runuser", "-u", user, "--"] + cmd
+        result = subprocess.run(cmd, input=after, cwd=cfg.parent, capture_output=True, timeout=30)
+        if result.returncode:
+            raise RuntimeError("Caddy 校验失败，已保留原配置。请检查域名是否重复及导入文件权限。")
+    with tempfile.NamedTemporaryFile(dir=root, prefix="Caddyfile.backup-", delete=False) as stream:
+        stream.write(before)
+        backup = stream.name
     print("已备份", backup)
-    # Validate as the service user before replacing the live file.
-    user = output("systemctl", "show", "caddy.service", "-p", "User", "--value")
-    cmd = ["caddy", "validate", "--config", "-", "--adapter", "caddyfile"]
-    if user and user != "root":
-        cmd = ["runuser", "-u", user, "--"] + cmd
-    result = subprocess.run(cmd, input=after, cwd=CADDY.parent, capture_output=True, timeout=30)
-    if result.returncode:
-        raise RuntimeError("Caddy 校验失败，已保留原配置。请检查域名是否重复及导入文件权限。")
-    put(after, before)
-    try:
-        subprocess.run(["systemctl", "reload", "caddy.service"], check=True, timeout=45)
-        if block:
-            marker.write_text(block)
+
+    def reload_config(rollback=False):
+        if shared:
+            shared.reload(rollback)
+        else:
+            subprocess.run(["systemctl", "reload", "caddy.service"], check=True, timeout=45)
+
+    def remember(text):
+        if text:
+            record.write_text(str(cfg))
+            marker.write_text(text)
         else:
             marker.unlink(missing_ok=True)
+            record.unlink(missing_ok=True)
+
+    put(after, before, cfg)
+    try:
+        reload_config()
+        remember(block)
         yield "2" if attach else mode
     except BaseException:
-        put(before, after)
-        if old:
-            marker.write_text(old)
-        else:
-            marker.unlink(missing_ok=True)
-        subprocess.run(["systemctl", "reload", "caddy.service"], check=True, timeout=45)
+        put(before, after, cfg)
+        remember(old)
+        reload_config(rollback=True)
         raise
 
 

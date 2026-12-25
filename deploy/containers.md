@@ -49,9 +49,9 @@ Reconnect over SSH and type `az`, or use `sudo /usr/local/sbin/az100`. Choose 2 
 
 ### HTTPS
 
-域名解析到本机后，选 **5 → 1**。检测到标准系统 Caddy 时会复用现有服务，否则尝试启动专用 Caddy 容器。使用其他代理时，先配置本机 HTTPS 反代到 `127.0.0.1:7777`，再选 **5 → 2** 验证。更换域名前先解绑 Passkey。
+域名解析到本机后，选 **5 → 1**。可以复用宿主机上标准或自定义路径的 Caddy。其他代理请先配置本机 HTTPS 反代到 `127.0.0.1:7777`，再选 **5 → 2** 验证。更换域名前先解绑 Passkey。
 
-Choose **5 → 1** to reuse the standard system Caddy service or start a dedicated Caddy container. For another proxy, configure HTTPS on the host and forward to `127.0.0.1:7777` before choosing **5 → 2**. Remove passkeys before changing domains.
+Choose **5 → 1** to reuse a host Caddy with a standard or custom configuration path, or start a dedicated Caddy container. For another proxy, configure HTTPS on the host and forward to `127.0.0.1:7777` before choosing **5 → 2**. Remove passkeys before changing domains.
 
 公网 HTTP 会暴露密码和会话。启用 **5 → 3** 前，请将 7777 端口限制为自己的 IP。启用 HTTPS 后，面板将恢复本机监听。
 

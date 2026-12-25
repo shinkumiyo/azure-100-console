@@ -185,9 +185,11 @@ def check_menu():
 def install_menu(src, rev):
     check_menu()
     atomic(HOME / "console.py", (src / "deploy/console.py").read_text())
+    atomic(HOME / "shared_caddy.py", (src / "deploy/shared_caddy.py").read_text())
     atomic(HOME / "upgrade.py", (src / "deploy/upgrade.py").read_text())
     atomic(MENU, (src / "deploy/docker_manager.py").read_text(), 0o700)
-    atomic(PROFILE, "# " + MARK + "\n" + (src / "deploy/az100-menu.sh").read_text(), 0o644)
+    atomic(PROFILE, (src / "deploy/az100-menu.sh").read_text(), 0o755)
+    run("sh", PROFILE, "install")
     atomic(HOME / "REVISION", rev + "\n")
 
 
@@ -216,10 +218,13 @@ def install(src, rev):
         raise
     try:
         setup_access(first=True)
-    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError, EOFError) as exc:
+    except (KeyboardInterrupt, EOFError):
+        print("已取消引导，面板已安装。未显示临时密码。运行 /usr/local/sbin/az100 4 重置，再选 5 配置访问。")
+        raise SystemExit(130)
+    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         print("面板已安装，访问方式设置失败。", exc)
     print("\n  Azure 100 Console  ·  Docker 部署完成")
-    print("管理菜单  /usr/local/sbin/az100  ·  重新登录后输入 az")
+    print("管理菜单  az  ·  如已安装 Azure CLI，请运行 /usr/local/sbin/az100")
     try:
         show()
     except (OSError, ValueError, EOFError):
@@ -353,6 +358,8 @@ def uninstall():
         if re.fullmatch("az100-local:[0-9a-f]{40}", tag):
             docker("image", "rm", tag)
     shutil.rmtree(HOME)
+    if PROFILE.exists():
+        run("sh", PROFILE, "remove")
     PROFILE.unlink(missing_ok=True)
     MENU.unlink(missing_ok=True)
     print("卸载完成，重新登录以清除 az 快捷命令。")

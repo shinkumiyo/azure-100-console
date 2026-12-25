@@ -256,5 +256,7 @@ if __name__ == "__main__":
         signal.signal(sig, signal.default_int_handler)
     try:
         main()
-    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError, EOFError, KeyboardInterrupt) as exc:
+    except (EOFError, KeyboardInterrupt):
+        sys.exit(130)
+    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
         sys.exit(f"未完成配置。{exc}")

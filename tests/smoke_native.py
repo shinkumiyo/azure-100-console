@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 from live_panel import verify, verify_install_summary, capture
+from shared_caddy_live import exercise
 
 root = Path("/opt/azure-manager")
 menu = Path("/usr/local/sbin/az100")
@@ -38,6 +39,8 @@ def check():
     cfg = Path("/etc/caddy/Caddyfile")
     assert not cfg.exists()
     capture("apt-get", "install", "-y", "caddy")
+    capture("systemctl", "stop", "caddy.service")
+    exercise(menu, "/usr/bin/caddy")
     other = "{\n local_certs\n skip_install_trust\n}\nhttp://127.0.0.1:8093 {\n respond \"existing\"\n}\n"
     cfg.write_text(other)
     capture("systemctl", "restart", "caddy.service")

@@ -45,7 +45,8 @@ class MenuTests(unittest.TestCase):
             cfg = root / "Caddyfile"
             old = b"example.org {\n respond ok\n}\n"
             cfg.write_bytes(old)
-            def replace(content, expected):
+            def replace(content, expected, path):
+                self.assertEqual(path, cfg)
                 self.assertEqual(cfg.read_bytes(), expected)
                 cfg.write_bytes(content)
 
