@@ -19,11 +19,24 @@
 {% endfor %}
 
 {% if system_groups %}
-<details class="small border rounded-3 p-2 mb-2">
-    <summary>Azure 系统资源</summary>
+<details class="small border rounded-3 p-2 mb-2 inventory-system-details">
+    <summary class="d-flex align-items-center justify-content-between gap-2 px-1">
+        <span class="d-inline-flex align-items-center gap-2">
+            <i class="bi bi-shield-lock text-secondary" aria-hidden="true"></i>
+            <span class="fw-medium">Azure 系统资源</span>
+            <span class="badge text-bg-light border text-body-secondary">{{ system_groups|length }}</span>
+        </span>
+        <span class="disclosure-pill disclosure-pill-sm">
+            <span class="disclosure-text-closed">展开</span>
+            <span class="disclosure-text-open">收起</span>
+            <i class="bi bi-chevron-down disclosure-chevron" aria-hidden="true"></i>
+        </span>
+    </summary>
+    <div class="pt-2 mt-2 border-top px-1">
     {% for rg in system_groups %}
     <strong translate="no">{{ rg.name }}</strong> · <span>网络监控资源组，已保护。请在 Azure 门户查看详情。</span>
     {% endfor %}
+    </div>
 </details>
 {% endif %}
 {% if rg_rows %}

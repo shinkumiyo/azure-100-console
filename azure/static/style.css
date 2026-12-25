@@ -1836,6 +1836,61 @@ dialog.auth-panel::backdrop { background: #0a1b3280; }
   gap: 12px;
 }
 
+.fleet-inventory-details > summary,
+.inventory-system-details > summary,
+.preset-details > summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  border-radius: 10px;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.fleet-inventory-details > summary::-webkit-details-marker,
+.inventory-system-details > summary::-webkit-details-marker,
+.preset-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fleet-inventory-details > summary:hover,
+.inventory-system-details > summary:hover,
+.preset-details > summary:hover {
+  background: rgba(15, 118, 110, 0.06);
+}
+
+.disclosure-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--app-primary, #0f766e);
+  background: rgba(15, 118, 110, 0.08);
+  border: 1px solid rgba(15, 118, 110, 0.18);
+  white-space: nowrap;
+}
+
+.disclosure-pill-sm {
+  padding: 1px 8px;
+  font-size: 0.72rem;
+}
+
+.disclosure-chevron {
+  font-size: 0.72rem;
+  transition: transform 0.2s ease;
+}
+
+details[open] > summary .disclosure-chevron {
+  transform: rotate(180deg);
+}
+
+details[open] > summary .disclosure-text-closed,
+details:not([open]) > summary .disclosure-text-open {
+  display: none;
+}
+
 .inventory-box {
   padding: 12px;
   border: 1px solid rgba(255, 255, 255, 0.78);
