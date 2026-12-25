@@ -1256,6 +1256,8 @@
     "盘费": "disk cost",
     "微软实际账单已出现计算或托管盘扣费": "Billed compute or disk charges detected",
     "说明免费池可能超额或免费期已过": "Coverage may be exceeded or expired",
+    "若为第二年续约学生号误扣免费项目（如双 P6 盘 / 免费机型），可尝试在 Azure 门户取消订阅后重新激活。": "If this is a renewed Year-2 Student subscription incorrectly billed for free items (e.g., two P6 disks / free VM sizes), try cancelling and reactivating the subscription in the Azure portal. ",
+    "请点右侧查看费用明细与额度规划": "Review costs and budget on the right",
     "请立即点右侧查看费用明细与额度规划": "Review costs and budget",
     "账单印证免扣": "Zero charges observed",
     "已确认截止日": "Expiry entered",

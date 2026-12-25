@@ -1055,7 +1055,7 @@ def analyze_subscription_cost(vms, inventory, plan, simulated_items=None, live_p
     if any(v["compute_billable"] and not v["running"] for v in live_vm_entries):
         warnings.append("已关机但尚未释放的 VM 仍按分配时长计费。")
     if bill_paid_detected and enable_free:
-        warnings.insert(0, "实际账单已出现计算或磁盘扣费（可能已过首年免费期或超出免费额度），请核实后调整或关闭免费抵扣。")
+        warnings.insert(0, "实际账单已出现计算或磁盘扣费（可能超出免费额度、已过首年免费期，或属第二年续约学生号误扣免费项目如双 P6 盘——常见做法是在 Azure 门户取消订阅后重新激活）；请核实后调整或关闭免费抵扣。")
     if enable_free and not effective_expiry:
         if bill_confirmed_zero and has_free_sku_running:
             bill_dt_txt = f"截至 {bill_data_through}" if bill_data_through else "近期账单"

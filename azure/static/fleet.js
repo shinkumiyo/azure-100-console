@@ -158,7 +158,7 @@
                     badge.textContent = '账单已扣计算 / 盘费';
                 }
                 if (explain) {
-                    explain.textContent = ev.detail || '微软实际账单已出现计算或托管盘扣费，说明免费池可能超额或免费期已过，请立即点右侧查看费用明细与额度规划。';
+                    explain.textContent = ev.detail || '微软实际账单已出现计算或托管盘扣费，说明免费池可能超额或免费期已过；若为第二年续约学生号误扣免费项目（如双 P6 盘 / 免费机型），可尝试在 Azure 门户取消订阅后重新激活。请点右侧查看费用明细与额度规划。';
                 }
             } else if (ev.bill_confirmed_zero) {
                 evCard.classList.add('is-zero');

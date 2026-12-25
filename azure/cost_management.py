@@ -258,6 +258,8 @@ def _bill_amount(amount):
 
 
 _DUST_BANDWIDTH_RE = re.compile(r" · 带宽 (?:0(?:\.00\d*)?|[0-9]+(?:\.[0-9]+)?e-[0-9]+)(?=(?: · |（))")
+_PAID_NOTE_OLD = "计算或磁盘已有费用，请核对收费资源与免费用量。"
+_PAID_NOTE_NEW = "计算或磁盘已有费用，请核对收费资源与免费用量（第二年续约学生号若误扣双 P6 盘或免费机型，可尝试在门户取消订阅后重新激活）。"
 
 
 def _hide_dust_bandwidth(summary):
@@ -270,6 +272,8 @@ def _backfill_evidence_status(ev, overview):
     if not isinstance(ev, dict):
         return None
     cleaned = {**ev, "summary": _hide_dust_bandwidth(ev.get("summary"))}
+    if cleaned.get("status") == "paid_detected" and cleaned.get("note") == _PAID_NOTE_OLD:
+        cleaned["note"] = _PAID_NOTE_NEW
     if cleaned.get("status"):
         return cleaned
     note = str(cleaned.get("note") or "")
@@ -361,7 +365,7 @@ def billing_evidence(lines, total, currency):
     core = ("VM 计算", "托管盘")
     if any(amounts.get(k, 0) > 0 for k in core):
         status = "paid_detected"
-        note = "计算或磁盘已有费用，请核对收费资源与免费用量。"
+        note = "计算或磁盘已有费用，请核对收费资源与免费用量（第二年续约学生号若误扣双 P6 盘或免费机型，可尝试在门户取消订阅后重新激活）。"
     elif all(k in amounts and amounts[k] == 0 for k in core) and not adjusted:
         has_paid_network = (amounts.get("公网 IP", 0) > 0 or amounts.get("带宽", 0) > 0)
         status = "free_verified_in_bill" if has_paid_network else "inconclusive"
