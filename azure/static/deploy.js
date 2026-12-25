@@ -608,8 +608,19 @@ document.addEventListener("DOMContentLoaded", function () {
         if (Array.isArray(parsed)) saved = parsed.filter(p => p && typeof p.name === "string").slice(0, 20);
     } catch {}
     function listPresets() {
-        presets.replaceChildren(...saved.map((p, i) => new Option(p.name + " · " + p.location, i)));
-        for (const id of ["preset-remove", "preset-apply"]) document.getElementById(id).disabled = !saved.length;
+        if (!saved.length) {
+            presets.replaceChildren(new Option(msg("暂无已保存模板", "No saved presets yet"), ""));
+            presets.disabled = true;
+        } else {
+            presets.replaceChildren(...saved.map((p, i) => new Option(p.name + " · " + p.location, i)));
+            presets.disabled = false;
+        }
+        const applyBtn = document.getElementById("preset-apply");
+        const removeBtn = document.getElementById("preset-remove");
+        applyBtn.disabled = !saved.length;
+        removeBtn.disabled = !saved.length;
+        applyBtn.classList.toggle("btn-primary", saved.length > 0);
+        applyBtn.classList.toggle("btn-outline-secondary", !saved.length);
     }
     function storePresets() {
         listPresets();

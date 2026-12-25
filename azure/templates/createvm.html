@@ -164,11 +164,13 @@
                     </span>
                 </summary>
                 <p class="small text-secondary mt-2 mb-2" data-en="Saved in this browser for this subscription. Excludes login details, ports and scripts. Review the estimate before submitting.">仅保存在本浏览器的当前订阅下，不保存登录信息、端口和脚本。应用后请复核报价再提交。</p>
-                <div class="d-flex gap-2 flex-wrap">
-                    <select id="preset-list" class="form-select form-select-sm w-auto" aria-label="Templates"></select>
+                <div class="d-flex gap-2 flex-wrap align-items-center">
+                    <select id="preset-list" class="form-select form-select-sm w-auto" style="min-width: 210px;" aria-label="Templates" disabled>
+                        <option value="" data-en="No saved presets yet">暂无已保存模板</option>
+                    </select>
                     <button id="preset-save" type="button" class="btn btn-sm btn-outline-primary" data-en="Save current settings">保存当前配置</button>
-                    <button id="preset-apply" type="button" class="btn btn-sm btn-primary" data-en="Apply">应用</button>
-                    <button id="preset-remove" type="button" class="btn btn-sm btn-outline-secondary" data-en="Remove">移除</button>
+                    <button id="preset-apply" type="button" class="btn btn-sm btn-primary" data-en="Apply" disabled>应用</button>
+                    <button id="preset-remove" type="button" class="btn btn-sm btn-outline-secondary" data-en="Remove" disabled>移除</button>
                 </div>
                 <p class="small mt-1 mb-0" id="preset-status" role="status"></p>
             </details>
