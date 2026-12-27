@@ -1051,11 +1051,16 @@ def analyze_subscription_cost(vms, inventory, plan, simulated_items=None, live_p
     has_free_sku_running = any(v["compute_billable"] and v.get("is_free_sku") for v in live_vm_entries)
     bill_confirmed_zero = ev_status == "free_verified_in_bill"
     bill_paid_detected = ev_status == "paid_detected"
+    bill_paid_recovered = ev_status == "paid_recovered"
+    last_paid_date = str(ev.get("last_paid_date") or "").strip()
+    recovered_since = str(ev.get("recovered_since") or "").strip()
 
     if any(v["compute_billable"] and not v["running"] for v in live_vm_entries):
         warnings.append("已关机但尚未释放的 VM 仍按分配时长计费。")
     if bill_paid_detected and enable_free:
         warnings.insert(0, "实际账单已出现计算或磁盘扣费（可能超出免费额度、已过首年免费期，或属第二年续约学生号误扣免费项目如双 P6 盘——常见做法是在 Azure 门户取消订阅后重新激活）；请核实后调整或关闭免费抵扣。")
+    elif bill_paid_recovered and enable_free:
+        warnings.append(f"本月截至 {last_paid_date or '此前'} 曾有计算或磁盘扣费，但自 {recovered_since or '近期'} 起已恢复免扣（下月 1 日累计重置）。")
     if enable_free and not effective_expiry:
         if bill_confirmed_zero and has_free_sku_running:
             bill_dt_txt = f"截至 {bill_data_through}" if bill_data_through else "近期账单"
@@ -1071,6 +1076,8 @@ def analyze_subscription_cost(vms, inventory, plan, simulated_items=None, live_p
         free_state = "disabled"
     elif bill_paid_detected:
         free_state = "bill_paid"
+    elif bill_paid_recovered:
+        free_state = "bill_recovered"
     elif effective_expiry and effective_expiry < now_utc.date().isoformat():
         free_state = "expired"
     elif effective_expiry:
@@ -1087,6 +1094,10 @@ def analyze_subscription_cost(vms, inventory, plan, simulated_items=None, live_p
         "bill_status": ev_status,
         "bill_confirmed_zero": bool(bill_confirmed_zero and has_free_sku_running),
         "bill_paid_detected": bill_paid_detected,
+        "bill_paid_recovered": bill_paid_recovered,
+        "bill_note": str(ev.get("note") or ""),
+        "last_paid_date": last_paid_date,
+        "recovered_since": recovered_since,
         "bill_data_through": bill_data_through,
         "bill_summary": ev_summary,
         "can_suggest_reset_date": bool(
@@ -1094,6 +1105,7 @@ def analyze_subscription_cost(vms, inventory, plan, simulated_items=None, live_p
             and not effective_expiry
             and enable_free
             and not bill_paid_detected
+            and not bill_paid_recovered
             and grant_history_note != "renewed_grant"
         ),
     }

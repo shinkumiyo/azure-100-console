@@ -150,7 +150,7 @@
             const badge = evCard.querySelector('.fleet-evidence-badge');
             const heading = evCard.querySelector('.fleet-evidence-heading');
             const explain = evCard.querySelector('.fleet-evidence-explain');
-            evCard.classList.remove('is-zero', 'is-paid', 'is-pending');
+            evCard.classList.remove('is-zero', 'is-paid', 'is-recovered', 'is-pending');
             if (ev.bill_paid_detected) {
                 evCard.classList.add('is-paid');
                 if (badge) {
@@ -159,6 +159,18 @@
                 }
                 if (explain) {
                     explain.textContent = ev.detail || '微软实际账单已出现计算或托管盘扣费，说明免费池可能超额或免费期已过；若为第二年续约学生号误扣免费项目（如双 P6 盘 / 免费机型），可尝试在 Azure 门户取消订阅后重新激活。请点右侧查看费用明细与额度规划。';
+                }
+            } else if (ev.bill_paid_recovered) {
+                evCard.classList.add('is-recovered');
+                if (heading && ev.bill_data_through) {
+                    heading.textContent = '账单验证 · 截至 ' + ev.bill_data_through;
+                }
+                if (badge) {
+                    badge.className = 'badge rounded-pill fleet-evidence-badge text-bg-warning text-dark';
+                    badge.textContent = '本月曾扣费 · 已恢复免扣';
+                }
+                if (explain) {
+                    explain.textContent = ev.bill_note || ('本月截至 ' + (ev.last_paid_date || '此前') + ' 曾产生计算或盘费，但自 ' + (ev.recovered_since || '近期') + ' 起已恢复仅计网络费（计算与托管盘为 0），本月累计将在下月 1 日重置。');
                 }
             } else if (ev.bill_confirmed_zero) {
                 evCard.classList.add('is-zero');

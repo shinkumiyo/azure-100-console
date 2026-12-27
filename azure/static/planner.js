@@ -199,6 +199,8 @@ document.addEventListener("DOMContentLoaded", function () {
             addChip("账单印证：" + (ev.bill_data_through ? ("截至 " + ev.bill_data_through + " ") : "") + "算力 " + symFor() + "0 · 磁盘 " + symFor() + "0", "is-ok");
         } else if (ev.bill_paid_detected) {
             addChip("账单异常：" + (ev.bill_summary || "已产生计算或磁盘费用"), "is-danger");
+        } else if (ev.bill_paid_recovered) {
+            addChip("已恢复免扣：" + (ev.recovered_since ? (ev.recovered_since + " 起算力/盘为 0") : "近期已恢复仅计网络费"), "is-warn");
         } else if (ev.bill_summary) {
             addChip("账单摘要：" + ev.bill_summary, "");
         } else {
@@ -217,6 +219,11 @@ document.addEventListener("DOMContentLoaded", function () {
 
         const stateCfg = {
             bill_paid: { badge: "账单出现扣费", cls: "is-danger", text: "实际账单已扣计算或磁盘费，免费期可能已结束或超额。" },
+            bill_recovered: {
+                badge: "本月曾扣费 · 已恢复免扣",
+                cls: "is-warn",
+                text: ev.bill_note || ("本月截至 " + (ev.last_paid_date || "此前") + " 曾扣计算或盘费，但自 " + (ev.recovered_since || "近期") + " 起已恢复仅计网络费（下月 1 日累计重置）。")
+            },
             disabled: { badge: "未启用抵扣", cls: "is-muted", text: "当前按全部付费试算。" },
             expired: { badge: "已过截止日", cls: "is-warn", text: "已超过填报的免费截止日 (" + a.free_until_effective + ")，预测已停用抵扣。" },
             confirmed_date: {

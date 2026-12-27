@@ -191,6 +191,9 @@ def _query_actual_cost(session, subscription_id, token):
         "dataset": {
             "granularity": "Daily",
             "aggregation": aggregation,
+            "grouping": [
+                {"type": "Dimension", "name": "ServiceName"},
+            ],
         },
     }
     detail_body = {
@@ -227,13 +230,55 @@ def _currency(*datasets):
 
 
 def _daily_summary(rows):
-    daily = []
+    totals = defaultdict(float)
     for row in rows:
         date = _format_usage_date(_value(row, "UsageDate", "Date"))
         if date:
-            daily.append({"date": date, "cost": _cost(row)})
-    daily.sort(key=lambda item: item["date"])
-    return daily
+            totals[date] += _cost(row)
+    return [{"date": date, "cost": totals[date]} for date in sorted(totals)]
+
+
+_CORE_SERVICE_NAMES = frozenset(("virtual machines", "storage", "managed disks"))
+
+
+def _daily_core_recovery(daily_totals, daily_core, today_iso=None):
+    paid_dates = sorted(d for d, cost in daily_core.items() if cost > 0)
+    if not paid_dates:
+        return None
+    last_paid = paid_dates[-1]
+    today_str = today_iso or datetime.now(timezone.utc).date().isoformat()
+    clean_dates = sorted(
+        d for d, total in daily_totals.items()
+        if d > last_paid and total > 0 and daily_core.get(d, 0) == 0
+    )
+    if not clean_dates or not any(d < today_str for d in clean_dates):
+        return None
+    return {
+        "last_paid_date": last_paid,
+        "recovered_since": clean_dates[0],
+        "clean_through": clean_dates[-1],
+    }
+
+
+def _extract_daily_recovery(daily_rows, today_iso=None):
+    has_service = any(
+        isinstance(row, dict) and any(k.lower() == "servicename" for k in row)
+        for row in (daily_rows or ())
+    )
+    if not has_service:
+        return None
+    totals = defaultdict(float)
+    core = defaultdict(float)
+    for row in daily_rows:
+        date = _format_usage_date(_value(row, "UsageDate", "Date"))
+        if not date:
+            continue
+        cost = _cost(row)
+        totals[date] += cost
+        service = str(_value(row, "ServiceName") or "").strip().lower()
+        if service in _CORE_SERVICE_NAMES:
+            core[date] += cost
+    return _daily_core_recovery(totals, core, today_iso=today_iso)
 
 
 def _line_chart_data(daily):
@@ -321,7 +366,7 @@ def overview_evidence(overview):
     }
 
 
-def billing_evidence(lines, total, currency):
+def billing_evidence(lines, total, currency, daily_recovery=None):
     """Classify full billing rows before ranking. Never infer eligibility from missing rows."""
     amounts = defaultdict(float)
     adjusted = set()
@@ -364,6 +409,16 @@ def billing_evidence(lines, total, currency):
     )
     core = ("VM 计算", "托管盘")
     if any(amounts.get(k, 0) > 0 for k in core):
+        if daily_recovery:
+            last_paid = daily_recovery["last_paid_date"]
+            recovered_since = daily_recovery["recovered_since"]
+            return {
+                "summary": " · ".join(label(k) for k in keys) + "（" + currency + "）",
+                "note": f"本月截至 {last_paid} 曾产生计算或盘费，但自 {recovered_since} 起已恢复仅计网络费（计算与托管盘为 0），本月累计将在下月 1 日重置。",
+                "status": "paid_recovered",
+                "last_paid_date": last_paid,
+                "recovered_since": recovered_since,
+            }
         status = "paid_detected"
         note = "计算或磁盘已有费用，请核对收费资源与免费用量（第二年续约学生号若误扣双 P6 盘或免费机型，可尝试在门户取消订阅后重新激活）。"
     elif all(k in amounts and amounts[k] == 0 for k in core) and not adjusted:
@@ -433,7 +488,7 @@ def get_cost_overview(subscription_id, credential, session=None):
               _value(row, "Cost", "PreTaxCost", "totalCost"), _value(row, "Currency"))
              for row in detail_rows)
     return {
-        "evidence": billing_evidence(lines, month_to_date, currency),
+        "evidence": billing_evidence(lines, month_to_date, currency, daily_recovery=_extract_daily_recovery(daily_rows)),
         "currency": currency,
         "month_to_date": month_to_date,
         "latest_daily_cost": daily[-1]["cost"] if daily else 0,
@@ -464,6 +519,7 @@ def get_consumption_usage_overview(subscription_id, credential, session=None):
     )
 
     daily_totals = defaultdict(float)
+    daily_core = defaultdict(float)
     service_totals = defaultdict(float)
     resource_totals = defaultdict(float)
     resource_meta = {}
@@ -490,6 +546,8 @@ def get_consumption_usage_overview(subscription_id, credential, session=None):
             currency = str(props.get("billingCurrencyCode") or currency)
             daily_totals[usage_date] += cost
             service_name = str(props.get("meterCategory") or props.get("consumedService") or "其他服务")
+            if service_name.strip().lower() in _CORE_SERVICE_NAMES:
+                daily_core[usage_date] += cost
             service_totals[service_name] += cost
             res_id = props.get("resourceId") or props.get("instanceName") or ""
             lines.append((service_name, res_id, raw, props.get("billingCurrencyCode")))
@@ -528,7 +586,7 @@ def get_consumption_usage_overview(subscription_id, credential, session=None):
         resources.append(meta)
 
     return {
-        "evidence": billing_evidence(lines, month_to_date, currency),
+        "evidence": billing_evidence(lines, month_to_date, currency, daily_recovery=_daily_core_recovery(daily_totals, daily_core)),
         "currency": currency,
         "month_to_date": month_to_date,
         "latest_daily_cost": daily[-1]["cost"] if daily else 0,

@@ -173,7 +173,7 @@
         </div>
         <div class="mb-2 d-none fleet-card-progress" aria-live="polite"></div>
         {% set bill = bills.get(credential.id) %}
-        <div class="fleet-evidence-card {{ 'is-zero' if (bill and bill.evidence and bill.evidence.status == 'free_verified_in_bill') else ('is-paid' if (bill and bill.evidence and bill.evidence.status == 'paid_detected') else 'is-pending') }}">
+        <div class="fleet-evidence-card {{ 'is-zero' if (bill and bill.evidence and bill.evidence.status == 'free_verified_in_bill') else ('is-paid' if (bill and bill.evidence and bill.evidence.status == 'paid_detected') else ('is-recovered' if (bill and bill.evidence and bill.evidence.status == 'paid_recovered') else 'is-pending')) }}">
             <div class="fleet-evidence-head">
                 <div class="fleet-evidence-title">
                     <i class="bi bi-receipt-cutoff" aria-hidden="true"></i>
@@ -184,11 +184,13 @@
                             账单验证 · 暂未拉取本期实际账单
                         {% endif %}
                     </span>
-                    <span class="badge rounded-pill fleet-evidence-badge {{ 'text-bg-success' if (bill and bill.evidence and bill.evidence.status == 'free_verified_in_bill') else ('text-bg-danger' if (bill and bill.evidence and bill.evidence.status == 'paid_detected') else 'text-bg-secondary') }}">
+                    <span class="badge rounded-pill fleet-evidence-badge {{ 'text-bg-success' if (bill and bill.evidence and bill.evidence.status == 'free_verified_in_bill') else ('text-bg-danger' if (bill and bill.evidence and bill.evidence.status == 'paid_detected') else ('text-bg-warning text-dark' if (bill and bill.evidence and bill.evidence.status == 'paid_recovered') else 'text-bg-secondary')) }}">
                         {% if bill and bill.evidence and bill.evidence.status == 'free_verified_in_bill' %}
                             计算 / 磁盘实测 $0
                         {% elif bill and bill.evidence and bill.evidence.status == 'paid_detected' %}
                             检测到计算 / 磁盘扣费
+                        {% elif bill and bill.evidence and bill.evidence.status == 'paid_recovered' %}
+                            本月曾扣费 · 已恢复免扣
                         {% else %}
                             待核对账单
                         {% endif %}

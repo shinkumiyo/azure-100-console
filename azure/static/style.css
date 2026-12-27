@@ -1732,6 +1732,11 @@ dialog.auth-panel::backdrop { background: #0a1b3280; }
   background: rgba(254, 242, 242, 0.85);
 }
 
+.fleet-evidence-card.is-recovered {
+  border-color: rgba(217, 119, 6, 0.35);
+  background: rgba(255, 251, 235, 0.86);
+}
+
 .fleet-evidence-head {
   display: flex;
   flex-wrap: wrap;

@@ -68,6 +68,44 @@ class CostManagementTests(unittest.TestCase):
         rows.append(("Virtual Machines", vm, -0.01, "USD"))
         self.assertNotIn("相符", cost_management.billing_evidence(rows, 0.000006, "USD")["note"])
 
+    def test_daily_recovery_detects_stopped_core_charges_without_false_positives(self):
+        vm = "/providers/Microsoft.Compute/virtualMachines/v"
+        ip = "/providers/Microsoft.Network/publicIPAddresses/p"
+        daily_rows = [
+            {"UsageDate": "20261224", "ServiceName": "Virtual Machines", "Cost": 0.90},
+            {"UsageDate": "20261224", "ServiceName": "Virtual Network", "Cost": 0.24},
+            {"UsageDate": "20261225", "ServiceName": "Virtual Machines", "Cost": 0.63},
+            {"UsageDate": "20261225", "ServiceName": "Virtual Network", "Cost": 0.24},
+            {"UsageDate": "20261226", "ServiceName": "Virtual Network", "Cost": 0.24},
+            {"UsageDate": "20261227", "ServiceName": "Virtual Network", "Cost": 0.08},
+        ]
+        summary = cost_management._daily_summary(daily_rows)
+        self.assertEqual([d["date"] for d in summary], ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27"])
+        for got, exp in zip(summary, [1.14, 0.87, 0.24, 0.08]):
+            self.assertAlmostEqual(got["cost"], exp)
+        rec = cost_management._extract_daily_recovery(daily_rows, today_iso="2026-12-27")
+        self.assertEqual(rec, {"last_paid_date": "2026-12-25", "recovered_since": "2026-12-26", "clean_through": "2026-12-27"})
+        ev = cost_management.billing_evidence(
+            [("Virtual Machines", vm, 1.53, "USD"), ("Virtual Network", ip, 0.80, "USD")],
+            2.33, "USD", daily_recovery=rec,
+        )
+        self.assertEqual(ev["status"], "paid_recovered")
+        self.assertIn("2026-12-26", ev["note"])
+        # Same-day partial row alone must not falsely mark recovery.
+        partial_only = daily_rows[:-2] + [{"UsageDate": "20261226", "ServiceName": "Virtual Network", "Cost": 0.08}]
+        self.assertIsNone(cost_management._extract_daily_recovery(partial_only, today_iso="2026-12-26"))
+        # Missing ServiceName falls back cleanly to paid_detected.
+        self.assertIsNone(cost_management._extract_daily_recovery([{"UsageDate": "20261226", "Cost": 0.24}], today_iso="2026-12-27"))
+        # Planner emits bill_recovered instead of alarming bill_paid warning.
+        import planner
+        res = planner.analyze_subscription_cost(
+            [], None, {"plan_type": "student_100", "currency": "USD", "credit_balance": 88.0, "enable_free_tier": True},
+            bill_snapshot={"evidence": ev, "data_through": "2026-12-27"},
+        )
+        self.assertEqual(res["free_evidence"]["state"], "bill_recovered")
+        self.assertTrue(res["free_evidence"]["bill_paid_recovered"])
+        self.assertFalse(any("实际账单已出现计算或磁盘扣费" in w for w in res["warnings"]))
+
     def test_cached_summary_requires_complete_rankings(self):
         overview = dict(month_to_date=1, services=[dict(name="Storage", cost=0),
             dict(name="Virtual Machines", cost=0), dict(name="Virtual Network", cost=1)],
