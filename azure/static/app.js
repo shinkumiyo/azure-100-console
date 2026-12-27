@@ -417,6 +417,10 @@ document.addEventListener("DOMContentLoaded", function () {
     var costContent = document.getElementById("cost-overview-content");
     if (costContent) {
         var costRefresh = document.getElementById("cost-refresh");
+        var costRefreshAll = document.getElementById("cost-refresh-all");
+        var costAccountSelect = document.getElementById("cost-account");
+        var costBatchProgress = document.getElementById("cost-batch-progress");
+        var costBatchRunning = false;
         var costChartElement = null;
         var costChartFrame = null;
         var svgNamespace = "http://www.w3.org/2000/svg";
@@ -606,6 +610,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 var retryDeadline = Date.now() + retryAfter * 1000;
                 retryButton.disabled = true;
                 costRefresh.disabled = true;
+                if (costRefreshAll) costRefreshAll.disabled = true;
 
                 function updateRetryButton() {
                     var seconds = Math.max(
@@ -617,6 +622,7 @@ document.addEventListener("DOMContentLoaded", function () {
                         retryButton.textContent = "重试";
                         retryButton.disabled = false;
                         costRefresh.disabled = false;
+                        if (costRefreshAll) costRefreshAll.disabled = false;
                         return;
                     }
                     errorMessage.textContent = (
@@ -677,10 +683,170 @@ document.addEventListener("DOMContentLoaded", function () {
         }
 
         costRefresh.addEventListener("click", function () {
-            loadCosts(true);
+            if (!costBatchRunning) {
+                loadCosts(true);
+            }
         });
+        if (costRefreshAll && costBatchProgress) {
+            function renderBatchBanner(tone, headline, detail, pct) {
+                costBatchProgress.classList.remove("d-none", "is-ok", "is-warn");
+                if (tone) {
+                    costBatchProgress.classList.add(tone);
+                }
+                costBatchProgress.replaceChildren();
+                var top = document.createElement("div");
+                top.className = "d-flex flex-wrap align-items-center justify-content-between gap-2";
+                var title = document.createElement("strong");
+                title.textContent = headline;
+                top.appendChild(title);
+                if (detail) {
+                    var sub = document.createElement("span");
+                    sub.className = "small text-body-secondary";
+                    sub.textContent = detail;
+                    top.appendChild(sub);
+                }
+                costBatchProgress.appendChild(top);
+                if (typeof pct === "number") {
+                    var track = document.createElement("div");
+                    track.className = "cost-batch-track";
+                    var fill = document.createElement("div");
+                    fill.className = "cost-batch-fill";
+                    fill.style.width = Math.max(0, Math.min(100, pct)) + "%";
+                    track.appendChild(fill);
+                    costBatchProgress.appendChild(track);
+                }
+            }
+
+            costRefreshAll.addEventListener("click", async function () {
+                if (costBatchRunning) {
+                    return;
+                }
+                var dataEl = document.getElementById("cost-accounts-data");
+                var accounts = [];
+                try {
+                    accounts = JSON.parse(dataEl ? dataEl.textContent : "[]");
+                } catch (error) {
+                    accounts = [];
+                }
+                if (!accounts.length) {
+                    return;
+                }
+                var currentId = Number(costRefreshAll.dataset.currentId || 0);
+                accounts.sort(function (a, b) {
+                    return (a.id === currentId ? -1 : 0) - (b.id === currentId ? -1 : 0);
+                });
+
+                costBatchRunning = true;
+                costRefresh.disabled = true;
+                costRefreshAll.disabled = true;
+                if (costAccountSelect) {
+                    costAccountSelect.disabled = true;
+                }
+                window.AzureSyncProgress.setBusy(costRefreshAll, true);
+
+                var okCount = 0;
+                var failedLabels = [];
+                var pausedAfter = 0;
+                var pausedAtLabel = "";
+
+                try {
+                    for (var idx = 0; idx < accounts.length; idx += 1) {
+                        var acc = accounts[idx];
+                        renderBatchBanner(
+                            "",
+                            "正在刷新账单（" + (idx + 1) + "/" + accounts.length + "）",
+                            acc.label,
+                            Math.round((idx / accounts.length) * 100)
+                        );
+                        var reqUrl = new URL(acc.url, window.location.href);
+                        reqUrl.searchParams.set("refresh", "1");
+                        try {
+                            var resp = await fetch(reqUrl.toString(), {
+                                headers: {"Accept": "application/json"}
+                            });
+                            if (resp.redirected) {
+                                window.location.assign(resp.url);
+                                return;
+                            }
+                            var payload = await readPanelJson(resp);
+                            if (resp.status === 429) {
+                                pausedAfter = Math.max(1, Number(payload.retry_after || 60));
+                                pausedAtLabel = acc.label;
+                                break;
+                            }
+                            if (!resp.ok) {
+                                failedLabels.push(acc.label);
+                            } else {
+                                okCount += 1;
+                                if (acc.id === currentId) {
+                                    costContent.innerHTML = payload.html;
+                                    costContent.setAttribute("aria-busy", "false");
+                                    initializeCostChart();
+                                }
+                            }
+                        } catch (err) {
+                            failedLabels.push(acc.label);
+                        }
+                        if (idx + 1 < accounts.length) {
+                            await new Promise(function (resolve) { window.setTimeout(resolve, 600); });
+                        }
+                    }
+
+                    if (pausedAfter > 0) {
+                        var deadline = Date.now() + pausedAfter * 1000;
+                        function tickCooldown() {
+                            var left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+                            if (left <= 0) {
+                                costRefresh.disabled = false;
+                                costRefreshAll.disabled = false;
+                                renderBatchBanner(
+                                    "is-warn",
+                                    "限流已解除（已完成 " + okCount + "/" + accounts.length + " 个）",
+                                    "可再次点击「刷新全部」继续。",
+                                    Math.round((okCount / accounts.length) * 100)
+                                );
+                                return;
+                            }
+                            renderBatchBanner(
+                                "is-warn",
+                                "遇到 Azure 限流已暂停（已完成 " + okCount + "/" + accounts.length + " 个）",
+                                pausedAtLabel + " · 请 " + left + " 秒后重试",
+                                Math.round((okCount / accounts.length) * 100)
+                            );
+                            window.setTimeout(tickCooldown, 1000);
+                        }
+                        tickCooldown();
+                    } else if (failedLabels.length) {
+                        renderBatchBanner(
+                            "is-warn",
+                            "已刷新 " + okCount + "/" + accounts.length + " 个订阅（" + failedLabels.length + " 个失败）",
+                            "失败：" + failedLabels.join("、"),
+                            100
+                        );
+                    } else {
+                        renderBatchBanner(
+                            "is-ok",
+                            "全部 " + okCount + " 个订阅账单已刷新完成",
+                            "切换上方订阅即可直接查看最新结果。",
+                            100
+                        );
+                        showAppToast("全部 " + okCount + " 个订阅账单已刷新");
+                    }
+                } finally {
+                    costBatchRunning = false;
+                    window.AzureSyncProgress.setBusy(costRefreshAll, false);
+                    if (costAccountSelect) {
+                        costAccountSelect.disabled = false;
+                    }
+                    if (!pausedAfter) {
+                        costRefresh.disabled = false;
+                        costRefreshAll.disabled = false;
+                    }
+                }
+            });
+        }
         costContent.addEventListener("click", function (event) {
-            if (event.target.closest("[data-cost-retry]")) {
+            if (!costBatchRunning && event.target.closest("[data-cost-retry]")) {
                 loadCosts(true);
             }
         });

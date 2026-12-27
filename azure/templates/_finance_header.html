@@ -10,9 +10,11 @@
         <a class="btn sync-hero-btn sync-hero-ghost" id="finance-deploy" href="{{ url_for('deploy_vm_panel',credential_id=selected_credential.id) }}">
             <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>开机试算
         </a>
-        <button class="btn sync-hero-btn" type="button" id="{{ 'planner-refresh-btn' if planning else 'cost-refresh' }}">
-            <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>{{ '同步资源与单价' if planning else '刷新账单' }}
+        {% if planning %}
+        <button class="btn sync-hero-btn" type="button" id="planner-refresh-btn">
+            <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>同步资源与单价
         </button>
+        {% endif %}
     </div>
     {% endif %}
 </div>

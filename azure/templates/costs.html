@@ -5,22 +5,39 @@
 {% block content %}
 {% include '_finance_header.html' %}
 {% if selected_credential %}
-<div class="cost-toolbar mb-4">
-    <form class="cost-account-form" method="get">
-        <label class="form-label mb-0" for="cost-account">当前订阅</label>
-        <select class="form-select form-select-sm" id="cost-account" name="credential_id" data-submit-on-change>
-            {% for credential in credentials %}
-            <option value="{{ credential.id }}" {% if credential.id == selected_credential.id %}selected{% endif %}>
-                {{ credential.account }} ({{ credential.subscription_id[:8] }}…)
-            </option>
-            {% endfor %}
-        </select>
-    </form>
-    <div class="cost-subscription text-body-secondary">
-        <span>订阅 ID</span>
-        <code class="text-body">{{ selected_credential.subscription_id }}</code>
+<div class="cost-toolbar mb-3">
+    <div class="cost-toolbar-left">
+        <form class="cost-account-form" method="get">
+            <label class="form-label mb-0" for="cost-account">当前订阅</label>
+            <select class="form-select form-select-sm" id="cost-account" name="credential_id" data-submit-on-change>
+                {% for credential in credentials %}
+                <option value="{{ credential.id }}" {% if credential.id == selected_credential.id %}selected{% endif %}>
+                    {{ credential.account }} ({{ credential.subscription_id[:8] }}…)
+                </option>
+                {% endfor %}
+            </select>
+        </form>
+        <div class="cost-subscription text-body-secondary small">
+            <span>订阅 ID</span>
+            <code class="text-body">{{ selected_credential.subscription_id }}</code>
+        </div>
+    </div>
+    <div class="cost-toolbar-actions">
+        <button class="btn sync-hero-btn text-nowrap" type="button" id="cost-refresh">
+            <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>刷新当前账单
+        </button>
+        {% if credentials|length > 1 %}
+        <button class="btn sync-hero-btn sync-hero-secondary text-nowrap"
+                type="button"
+                id="cost-refresh-all"
+                data-current-id="{{ selected_credential.id }}">
+            <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>刷新全部订阅（{{ credentials|length }}）
+        </button>
+        <script type="application/json" id="cost-accounts-data">[{% for credential in credentials %}{"id":{{ credential.id }},"label":{{ (credential.account ~ " (" ~ credential.subscription_id[:8] ~ "…)")|tojson }},"url":{{ url_for("cost_overview_data", credential_id=credential.id)|tojson }}}{% if not loop.last %},{% endif %}{% endfor %}]</script>
+        {% endif %}
     </div>
 </div>
+<div id="cost-batch-progress" class="cost-batch-banner mb-3 d-none" role="status" aria-live="polite"></div>
 
 <div id="cost-overview-content"
      data-cost-url="{{ url_for('cost_overview_data', credential_id=selected_credential.id) }}"

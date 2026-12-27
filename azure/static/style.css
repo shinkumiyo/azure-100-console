@@ -827,10 +827,11 @@ dialog.auth-panel::backdrop { background: #0a1b3280; }
 
 .cost-toolbar {
   display: flex;
-  min-height: 58px;
+  flex-wrap: wrap;
+  min-height: 62px;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 14px 20px;
   padding: 12px 16px;
   border: 1px solid var(--glass-border);
   border-radius: 16px;
@@ -838,6 +839,58 @@ dialog.auth-panel::backdrop { background: #0a1b3280; }
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-shadow);
+}
+
+.cost-toolbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  min-width: 0;
+  flex: 1 1 360px;
+}
+
+.cost-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.cost-batch-banner {
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow);
+  font-size: 0.88rem;
+}
+
+.cost-batch-banner.is-ok {
+  border-color: rgba(16, 185, 129, 0.34);
+  background: rgba(236, 253, 245, 0.9);
+}
+
+.cost-batch-banner.is-warn {
+  border-color: rgba(217, 119, 6, 0.35);
+  background: rgba(255, 251, 235, 0.9);
+}
+
+.cost-batch-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.cost-batch-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0f766e, #0284c7);
+  transition: width 0.25s ease;
 }
 
 .cost-account-form,
@@ -1461,10 +1514,16 @@ dialog.auth-panel::backdrop { background: #0a1b3280; }
   }
 
   .cost-toolbar,
+  .cost-toolbar-left,
+  .cost-toolbar-actions,
   .cost-account-form,
   .cost-subscription {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .cost-toolbar-actions .sync-hero-btn {
+    width: 100%;
   }
 
   .cost-toolbar {

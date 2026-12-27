@@ -2123,6 +2123,8 @@ class AppTests(unittest.TestCase):
         )
         self.assertNotIn("预测费用".encode("utf-8"), response.data)
         self.assertIn("每日趋势".encode("utf-8"), response.data)
+        self.assertIn(b'id="cost-refresh"', response.data)
+        self.assertNotIn(b'id="cost-refresh-all"', response.data)
         get_overview.assert_not_called()
 
     def test_cost_account_selector_is_ordered_by_id(self):
@@ -2146,6 +2148,13 @@ class AppTests(unittest.TestCase):
             html.index("z-last-by-name@example.com"),
             html.index("a-first-by-name@example.com"),
         )
+        self.assertIn('id="cost-refresh-all"', html)
+        self.assertIn("刷新全部订阅（2）", html)
+        start = html.index('<script type="application/json" id="cost-accounts-data">') + len('<script type="application/json" id="cost-accounts-data">')
+        end = html.index("</script>", start)
+        import json
+        accounts = json.loads(html[start:end])
+        self.assertEqual([a["id"] for a in accounts], [first.id, second.id])
 
     def test_cost_data_endpoint_returns_rendered_overview(self):
         self.login()
