@@ -32,7 +32,22 @@
   {% for k, names in options.items() %}
   <label class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" name="options" value="{{ k }}" {% if k in selected %}checked{% endif %}><span data-en="{{ names[1] }}">{{ names[0] }}</span></label>
   {% endfor %}
-  <div class="small text-secondary">{{ tz }} · <span data-en="Includes sign-in IPs. Daily checks use saved plans only.">登录提醒包含来源 IP。每日检查只读取已保存的规划。</span></div>
+  <div class="mt-3 pt-2 border-top">
+    <label class="form-label small fw-semibold mb-1" for="telegram-bill-cycle" data-en="Scheduled bill digest">定时账单汇总推送</label>
+    <select class="form-select form-select-sm" id="telegram-bill-cycle" name="options">
+      <option value="" {% if not bill_cycle %}selected{% endif %} data-en="Off">关闭</option>
+      <option value="bills_7" {% if bill_cycle == 'bills_7' %}selected{% endif %} data-en="Every 7 days (09:00 refresh all subscriptions)">每 7 天（09:00 自动刷新全部订阅）</option>
+      <option value="bills_30" {% if bill_cycle == 'bills_30' %}selected{% endif %} data-en="Every 30 days (09:00 refresh all subscriptions)">每 30 天（09:00 自动刷新全部订阅）</option>
+    </select>
+    {% if bill_cycle or 'bill_alert' in selected %}
+    <div class="small text-body-secondary mt-1">
+      {% if bill_cycle %}<span>上次汇总：{{ last_digest_date or '尚未执行' }}</span>{% endif %}
+      {% if bill_cycle and 'bill_alert' in selected %} · {% endif %}
+      {% if 'bill_alert' in selected %}<span>上次巡检：{{ last_alert_date or '尚未执行' }}</span>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+  <div class="small text-secondary mt-2">{{ tz }} · <span data-en="Includes sign-in IPs. Daily checks use saved plans; scheduled bill checks query Azure Cost Management.">登录提醒包含来源 IP。每日检查读取已保存的规划；定时账单核查会自动请求微软账单接口。</span></div>
  </div>
 </div>
 <div class="border-top pt-3 mt-4">

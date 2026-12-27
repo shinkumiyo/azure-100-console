@@ -54,6 +54,95 @@ class AppTests(unittest.TestCase):
             self.client.post("/telegram", data=dict(command="disable", current_password="password", csrf_token=self.csrf_token()))
             self.assertIsNone(app_module.TelegramSettings.query.first())
 
+    def test_telegram_bill_cycle_options_and_deduplicated_alerts(self):
+        from datetime import date as real_date
+        import json
+        self.login()
+        c1 = self.add_credential()
+        c1.account = "sub-one"
+        c2 = app_module.Credential(
+            account="sub-two",
+            client_id=str(uuid.uuid4()),
+            tenant_id=str(uuid.uuid4()),
+            subscription_id=str(uuid.uuid4()),
+        )
+        c2.set_client_secret("secret-two")
+        app_module.db.session.add(c2)
+        app_module.db.session.commit()
+
+        # Save bills_7 + bills_30 + bill_alert: shorter cycle wins cleanly.
+        dest = app_module.credential_cipher.encrypt(json.dumps(["12345678:" + "c" * 32, "12345678"]))
+        app_module.db.session.add(app_module.TelegramSettings(id=1, destination=dest, options="login"))
+        app_module.db.session.commit()
+        with patch.object(app_module.telegram_alerts.threading.Thread, "start"):
+            res = self.client.post("/telegram", data=dict(
+                command="save",
+                options=["bill_alert", "bills_7", "bills_30"],
+                current_password="password", csrf_token=self.csrf_token(),
+            ))
+            self.assertEqual(res.status_code, 302)
+        opts = app_module.TelegramSettings.query.one().options.split()
+        self.assertIn("bill_alert", opts)
+        self.assertIn("bills_7", opts)
+        self.assertNotIn("bills_30", opts)
+        page = self.client.get("/telegram").get_data(as_text=True)
+        self.assertIn("定时账单汇总推送", page)
+        self.assertIn("上次汇总：尚未执行", page)
+        self.assertIn("上次巡检：尚未执行", page)
+
+        # First paid_detected alerts once; repeat same month stays silent; recovery alerts once.
+        sleeps = []
+        paid = {"currency": "USD", "month_to_date": 4.5, "evidence": {"status": "paid_detected", "summary": "VM 计算 1.5（USD）"}}
+        recovered = {"currency": "USD", "month_to_date": 4.8, "evidence": {"status": "paid_recovered", "recovered_since": "2026-12-26"}}
+        free = {"currency": "USD", "month_to_date": 2.1, "evidence": {"status": "free_verified_in_bill", "summary": "VM 计算 0 · 托管盘 0 · 公网 IP 2.1（USD）"}}
+        with patch.object(app_module, "get_cached_cost_overview", side_effect=[paid, free]):
+            digest, alerts, record, states = app_module.telegram_alerts.refresh_and_summarize_bills(
+                app_module, real_date(2026, 12, 27), prev_states={}, pause=sleeps.append,
+            )
+        self.assertTrue(record)
+        self.assertEqual(sleeps, [app_module.telegram_alerts.BILL_STAGGER_SECONDS])
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("扣费告警", alerts[0])
+        self.assertIn("sub-one", alerts[0])
+        self.assertTrue(any("正常免扣" in line for line in digest))
+
+        # Repeat check same month with c1 still paid_detected -> no repeat alert.
+        with patch.object(app_module, "get_cached_cost_overview", side_effect=[paid, free]):
+            _, alerts2, _, states2 = app_module.telegram_alerts.refresh_and_summarize_bills(
+                app_module, real_date(2026, 12, 28), prev_states=states, pause=lambda _: None,
+            )
+        self.assertEqual(alerts2, [])
+
+        # Transition paid_detected -> paid_recovered -> single recovery alert.
+        with patch.object(app_module, "get_cached_cost_overview", side_effect=[recovered, free]):
+            _, alerts3, _, _ = app_module.telegram_alerts.refresh_and_summarize_bills(
+                app_module, real_date(2026, 12, 29), prev_states=states2, pause=lambda _: None,
+            )
+        self.assertEqual(len(alerts3), 1)
+        self.assertIn("已恢复免扣", alerts3[0])
+
+        # Fresh (<12h) cache is reused with zero Azure API calls.
+        app_module.db.session.add(app_module.ApiCache(
+            key=f"cost:{c1.id}", signature="", payload_json=json.dumps(free), created_epoch=app_module.time.time(),
+        ))
+        app_module.db.session.commit()
+        with patch.object(app_module, "cached_cost_overview", return_value=free), \
+                patch.object(app_module, "get_cached_cost_overview", return_value=free) as mock_live:
+            _, _, _, _ = app_module.telegram_alerts.refresh_and_summarize_bills(
+                app_module, real_date(2026, 12, 29), prev_states={}, pause=lambda _: None,
+            )
+        self.assertEqual(mock_live.call_count, 1)
+
+        # Immediate 429 on first account returns record_push=False so next day retries.
+        err_429 = app_module.cost_management.CostManagementError("rate limit", status_code=429, retry_after=60)
+        with patch.object(app_module, "cached_cost_overview", return_value=None), \
+                patch.object(app_module, "get_cached_cost_overview", side_effect=err_429):
+            digest_429, _, record_429, _ = app_module.telegram_alerts.refresh_and_summarize_bills(
+                app_module, real_date(2026, 12, 29), prev_states={}, pause=lambda _: None,
+            )
+        self.assertFalse(record_429)
+        self.assertTrue(any("限流" in line for line in digest_429))
+
     def test_writer_mount_is_bound_to_tenant_and_subscription(self):
         import json, tempfile
         if os.name != "posix":

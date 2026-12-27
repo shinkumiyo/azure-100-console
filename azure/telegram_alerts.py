@@ -18,8 +18,157 @@ OPTIONS = {
     "tasks": ("实例任务结果、Azure 授权异常", "VM task results and Azure authorization errors"),
     "budget": ("校准余额低于预留金额、赠金 7 天内到期", "Confirmed credit below reserve or expiring in 7 days"),
     "daily": ("每天 09:00 汇总订阅和任务", "Subscription and task summary at 09:00"),
+    "bill_alert": ("每日错峰巡检账单，新增 VM / 磁盘扣费时推送一次", "Staggered daily bill check; alert once on new VM or disk charges"),
     "quiet": ("22:00 至 08:00 静音送达", "Deliver silently from 22:00 to 08:00"),
 }
+BILL_INTERVAL_OPTIONS = {"bills_7": 7, "bills_30": 30}
+ALL_OPTIONS = frozenset(OPTIONS) | frozenset(BILL_INTERVAL_OPTIONS)
+BILL_PUSH_CACHE_KEY = "telegram:last_bill_push"
+BILL_STATE_CACHE_KEY = "telegram:bill_alert_state"
+BILL_STAGGER_SECONDS = 30
+BILL_REUSE_SECONDS = 12 * 3600
+
+
+def bill_interval_days(flags):
+    if "bills_7" in flags:
+        return 7
+    if "bills_30" in flags:
+        return 30
+    return 0
+
+
+def _load_cache_json(panel, key):
+    row = panel.db.session.get(panel.ApiCache, key)
+    if not row:
+        return {}
+    try:
+        data = json.loads(row.payload_json)
+        return data if isinstance(data, dict) else {}
+    except (TypeError, ValueError, AttributeError):
+        return {}
+
+
+def _save_cache_json(panel, key, data):
+    row = panel.db.session.get(panel.ApiCache, key)
+    payload = json.dumps(data, ensure_ascii=False)
+    if row is None:
+        row = panel.ApiCache(key=key, signature="", payload_json=payload, created_epoch=time.time())
+        panel.db.session.add(row)
+    else:
+        row.payload_json = payload
+        row.created_epoch = time.time()
+    panel.db.session.commit()
+
+
+def _load_bill_push_meta(panel):
+    data = _load_cache_json(panel, BILL_PUSH_CACHE_KEY)
+    legacy = str(data.get("date") or "")
+    return {
+        "digest_date": str(data.get("digest_date") or legacy),
+        "alert_date": str(data.get("alert_date") or ""),
+    }
+
+
+def _save_bill_push_meta(panel, digest_date=None, alert_date=None):
+    meta = _load_bill_push_meta(panel)
+    if digest_date is not None:
+        meta["digest_date"] = digest_date
+    if alert_date is not None:
+        meta["alert_date"] = alert_date
+    _save_cache_json(panel, BILL_PUSH_CACHE_KEY, meta)
+
+
+def refresh_and_summarize_bills(panel, today, prev_states=None, pause=time.sleep):
+    creds = panel.Credential.query.order_by(panel.Credential.id.asc()).all()
+    if not creds:
+        return [], [], False, dict(prev_states or {})
+    prev_states = dict(prev_states or {})
+    next_states = dict(prev_states)
+    current_month = today.strftime("%Y-%m")
+    digest_lines = []
+    alert_lines = []
+    ok_count = 0
+    queried_any = False
+    rate_limited = False
+    for idx, cred in enumerate(creds):
+        label = (cred.account or f"订阅 #{cred.id}").strip()[:32]
+        is_device_token = getattr(cred, "auth_type", "service_principal") == "device_token"
+        if cred.cost_api_status == panel.COST_API_UNSUPPORTED and not is_device_token:
+            digest_lines.append(f"[跳过] {label}：订阅不支持账单接口")
+            continue
+        overview = None
+        cache_row = panel.db.session.get(panel.ApiCache, f"cost:{cred.id}")
+        if cache_row and (time.time() - float(cache_row.created_epoch or 0)) < BILL_REUSE_SECONDS:
+            overview = panel.cached_cost_overview(cred, time.monotonic(), allow_expired=True)
+        if overview is None:
+            if queried_any:
+                pause(BILL_STAGGER_SECONDS)
+            queried_any = True
+            try:
+                overview = panel.get_cached_cost_overview(cred, force_refresh=True)
+                target_status = "consumption" if overview.get("_source") == "consumption" else panel.COST_API_SUPPORTED
+                if cred.cost_api_status != target_status:
+                    cred.cost_api_status = target_status
+                    panel.db.session.commit()
+            except panel.cost_management.CostManagementUnsupportedError:
+                panel.db.session.rollback()
+                if cred.cost_api_status != panel.COST_API_UNSUPPORTED:
+                    cred.cost_api_status = panel.COST_API_UNSUPPORTED
+                    panel.db.session.commit()
+                digest_lines.append(f"[跳过] {label}：订阅不支持账单接口")
+                continue
+            except panel.cost_management.CostManagementError as error:
+                panel.db.session.rollback()
+                if error.status_code == 429:
+                    rate_limited = True
+                    left = len(creds) - idx
+                    digest_lines.append(f"[暂停] 遇到 Azure 限流，剩余 {left} 个订阅留待下次核查")
+                    break
+                digest_lines.append(f"[失败] {label}：未能读取最新账单")
+                continue
+            except Exception:
+                panel.db.session.rollback()
+                digest_lines.append(f"[失败] {label}：未能读取最新账单")
+                continue
+
+        ok_count += 1
+        currency = str(overview.get("currency") or "USD")
+        mtd = float(overview.get("month_to_date") or 0.0)
+        ev = panel.cost_management.overview_evidence(overview) or {}
+        status = str(ev.get("status") or "inconclusive")
+        state_key = str(cred.id)
+        prev = prev_states.get(state_key) if isinstance(prev_states.get(state_key), dict) else {}
+
+        if overview.get("is_stale"):
+            tag = "[缓存]"
+            detail = f"本月 {mtd:.2f} {currency}（网络异常，暂用旧快照）"
+        elif status == "paid_detected":
+            tag = "[扣费告警]"
+            detail = f"本月 {mtd:.2f} {currency} · {ev.get('summary') or '检测到计算或磁盘扣费'}"
+            if not (prev.get("status") == "paid_detected" and prev.get("month") == current_month):
+                alert_lines.append(
+                    f"[扣费告警] {label}：本月 {mtd:.2f} {currency} · {ev.get('summary') or '检测到计算或磁盘扣费'}"
+                    "（第二年续约学生号若误扣双 P6 盘或免费机型，可尝试在 Azure 门户取消订阅后重新激活）"
+                )
+        elif status == "paid_recovered":
+            tag = "[已恢复免扣]"
+            since = ev.get("recovered_since") or "近期"
+            detail = f"本月 {mtd:.2f} {currency} · {since} 起算力/盘为 0"
+            if prev.get("status") == "paid_detected" and prev.get("month") == current_month:
+                alert_lines.append(f"[已恢复免扣] {label}：本月 {mtd:.2f} {currency} · {since} 起算力/盘为 0")
+        elif status == "free_verified_in_bill":
+            tag = "[正常免扣]"
+            detail = f"本月 {mtd:.2f} {currency}"
+        else:
+            tag = "[账单]"
+            detail = f"本月 {mtd:.2f} {currency}"
+        if not overview.get("is_stale"):
+            next_states[state_key] = {"status": status, "month": current_month}
+        digest_lines.append(f"{tag} {label}：{detail}")
+
+    header = f"账单自动核查（{today.isoformat()} · 已更新 {ok_count}/{len(creds)}）"
+    record_push = (not rate_limited) or ok_count > 0
+    return [header, *digest_lines], alert_lines, record_push, next_states
 
 
 def send(token, chat, message, silent=False):
@@ -87,13 +236,52 @@ def install(panel):
                 return
         else:
             day = now.date().isoformat()
-            if now.hour < 9 or row.last_day == day or not {"daily", "budget"}.intersection(flags):
+            interval = bill_interval_days(flags)
+            wants_alert = "bill_alert" in flags
+            scheduled = {"daily", "budget"}.intersection(flags) or interval or wants_alert
+            if now.hour < 9 or row.last_day == day or not scheduled:
                 return
-            message = summary(panel, flags, now.date())
             claimed = TelegramSettings.query.filter_by(id=1, destination=row.destination).filter(
                 TelegramSettings.last_day != day).update({"last_day": day})
             db.session.commit()
-            if not claimed or not message:
+            if not claimed:
+                return
+            lines = []
+            base = summary(panel, flags, now.date())
+            if base:
+                lines.append(base)
+            if interval or wants_alert:
+                meta = _load_bill_push_meta(panel)
+                digest_due = False
+                if interval:
+                    last_digest = meta.get("digest_date") or ""
+                    if not last_digest:
+                        digest_due = True
+                    else:
+                        try:
+                            digest_due = (now.date() - date.fromisoformat(last_digest)).days >= interval
+                        except ValueError:
+                            digest_due = True
+                alert_due = wants_alert and meta.get("alert_date") != day
+                if digest_due or alert_due:
+                    prev_states = _load_cache_json(panel, BILL_STATE_CACHE_KEY)
+                    digest_lines, alert_lines, record_push, next_states = refresh_and_summarize_bills(
+                        panel, now.date(), prev_states=prev_states,
+                    )
+                    if next_states != prev_states:
+                        _save_cache_json(panel, BILL_STATE_CACHE_KEY, next_states)
+                    if record_push:
+                        _save_bill_push_meta(
+                            panel,
+                            digest_date=day if digest_due else None,
+                            alert_date=day if alert_due else None,
+                        )
+                    if digest_due and digest_lines:
+                        lines.extend(digest_lines)
+                    elif alert_due and alert_lines:
+                        lines.extend(alert_lines)
+            message = "\n".join(lines).strip()
+            if not message:
                 return
         token, chat = json.loads(panel.credential_cipher.decrypt(row.destination))
         return token, chat, message, "quiet" in flags and (now.hour >= 22 or now.hour < 8)
@@ -156,10 +344,15 @@ def install(panel):
             candidate = pending.get(current)
         secure = request.is_secure or panel.login_client_ip() in ("127.0.0.1", "::1")
         if request.method == "GET":
+            selected = row.options.split() if row else ["login", "security", "tasks"]
+            cycle = "bills_7" if "bills_7" in selected else ("bills_30" if "bills_30" in selected else "")
+            meta = _load_bill_push_meta(panel)
             return render_template("telegram.html", configured=bool(row), pending=bool(candidate),
                                    secure=secure, auth_mode=panel.auth_mode_for(current_user),
                                    options=OPTIONS, tz=panel.user_timezone_name(current_user),
-                                   selected=row.options.split() if row else ["login", "security", "tasks"])
+                                   selected=selected, bill_cycle=cycle,
+                                   last_digest_date=meta["digest_date"],
+                                   last_alert_date=meta["alert_date"])
         if not secure:
             abort(403)
 
@@ -182,7 +375,9 @@ def install(panel):
             if command not in ("bind", "save", "test", "disable"):
                 abort(400)
             chat = form.get("chat", "").strip() if command == "bind" else ""
-            flags = sorted(set(form.getlist("options")).intersection(OPTIONS))
+            flags = sorted(set(form.getlist("options")).intersection(ALL_OPTIONS))
+            if "bills_7" in flags and "bills_30" in flags:
+                flags.remove("bills_30")
             params = dict(command=command, chat=chat, options=flags)
             if not panel.reauthenticate(form.get("current_password", ""), form.get("otp", "").strip(),
                                         action="change_security", resource="telegram", params=params,
