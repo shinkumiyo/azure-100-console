@@ -331,39 +331,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     function renderCurrentMonth(a, bill) {
         const en = document.documentElement.lang === "en";
-        const now = new Date(), month = now.toISOString().slice(0,7);
-        const end = Date.UTC(now.getUTCFullYear(), now.getUTCMonth()+1,1);
-        const expiry = a.free_until_effective ? Date.parse(a.free_until_effective + "T00:00:00Z")+86400000 : end;
-        const availableHours = Math.max(0,(Math.min(end,expiry)-now)/3600000);
-        const box = document.getElementById("remaining-hours");
-        box.replaceChildren();
-        const bySku = new Map();
-        for (const vm of a.vm_breakdown || []) {
-            if (!vm.simulated && vm.is_free_sku && vm.compute_billable)
-                bySku.set(vm.sku,(bySku.get(vm.sku)||0)+1);
-        }
-        if (!bySku.size) box.textContent = en ? "No eligible running sizes in this snapshot." : "当前快照没有参与抵扣的运行机型。";
-        for (const [sku,count] of bySku) {
-            const key = ["az100.usage",subscription(),month,sku].join(".");
-            const row = document.createElement("label");
-            row.className = "d-flex flex-wrap align-items-center gap-2 mb-2";
-            const input = document.createElement("input"), note = document.createElement("span");
-            input.type = "number"; input.min = "0"; input.max = "1000000"; input.step = "any";
-            input.className = "form-control form-control-sm w-auto";
-            input.placeholder = en ? "Hours used" : "已用小时";
-            try { input.value = localStorage.getItem(key) || ""; } catch {}
-            function show() {
-                if (!input.value || !input.validity.valid) { note.textContent = en ? "Usage unknown" : "用量待填写"; return; }
-                const pool = Math.max(0, Number(a.hours_per_sku) - input.valueAsNumber);
-                const cover = Math.min(pool, availableHours * count);
-                const paid = Math.max(0, (end-now)/3600000 * count - cover);
-                note.textContent = en ? "Covered " + cover.toFixed(1) + " h · Billable " + paid.toFixed(1) + " h" :
-                    "预计抵扣 " + cover.toFixed(1) + " h · 预计计费 " + paid.toFixed(1) + " h";
-            }
-            input.oninput = () => { try {localStorage.setItem(key,input.value);} catch {} show(); };
-            row.append(sku + " × " + count,input,note);
-            box.append(row); show();
-        }
+        const month = new Date().toISOString().slice(0, 7);
         const diff = document.getElementById("bill-difference");
         diff.hidden = true;
         if (!a.incomplete && bill?.currency === a.currency && bill.data_through?.startsWith(month)) {

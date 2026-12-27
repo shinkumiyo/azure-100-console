@@ -104,8 +104,7 @@ Prices here illustrate the calculation. Billing data can arrive late. **Seeing o
 
 1. Sync your credit balance in Budget. If Azure doesn't return one, check the portal and enter the remaining credit and expiry date manually.
 2. Check Azure's free usage page separately. Accept the suggested free benefit end date only if it matches the portal. Otherwise edit the date. This changes the estimate in the console.
-3. Expand the monthly compute allowance section and enter the hours already used for each size. VMs of the same size share that allowance. Check again at the start of each month.
-4. Reserve a monthly amount for AI or traffic as needed. If your bill runs higher than expected, compare currencies, dates, and recent changes, then check for idle IPs, unattached disks, and other services.
+3. Reserve a monthly amount for AI or traffic as needed. If your bill runs higher than expected, compare currencies, dates, and recent changes, then check for idle IPs, unattached disks, and other services.
 
 ## Manage instances
 
@@ -118,7 +117,7 @@ Prices here illustrate the calculation. Billing data can arrive late. **Seeing o
 | Replace a public IPv4 address | Existing connections will drop. Copy the new IP, update DNS and allowlists, then reconnect. Wait five minutes between changes on the same VM |
 | Remove unused resources | Review the resource group inventory first. Deleting a group affects every service in it |
 
-Subscription notes, pins, collapsed sections, VM templates, and monthly hours entered by hand stay in the current browser.
+Subscription notes, pins, and collapsed sections stay in the current browser.
 
 ## Security
 
