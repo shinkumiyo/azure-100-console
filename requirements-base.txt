@@ -1,7 +1,7 @@
 azure-identity==1.17.1
 azure-mgmt-compute==33.1.0
 azure-mgmt-network==28.1.0
-azure-mgmt-resource==23.2.0
+azure-mgmt-resource==26.0.0
 Flask==3.1.3
 Flask-Login==0.6.3
 Flask-SQLAlchemy==3.1.1
